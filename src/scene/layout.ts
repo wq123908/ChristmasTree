@@ -43,6 +43,15 @@ export const HOME_CAMERA = {
   lookAt: [0, 1.62, -0.9] as [number, number, number],
 }
 
+/** 星河展开后的身处深空机位 */
+export const GALAXY_CAMERA = {
+  position: [0, 1.6, 1.35] as [number, number, number],
+  lookAt: [0, 1.75, -1.2] as [number, number, number],
+}
+
+/** 星河漂浮的软约束中心 */
+export const GALAXY_ANCHOR: [number, number, number] = [0, 1.6, 0]
+
 export const EYE_HEIGHT = 1.6
 export const PLAYER_RADIUS = 0.3
 

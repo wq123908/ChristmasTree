@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { useSceneStore } from '../store/useSceneStore'
 import { useInteractionStore } from '../store/useInteractionStore'
 import { gestureInput } from './gestureInput'
-import { EYE_HEIGHT, HOME_CAMERA, OBSTACLES, PLAYER_RADIUS, PORCH_CAMERA, ROOM } from './layout'
+import { EYE_HEIGHT, GALAXY_ANCHOR, GALAXY_CAMERA, HOME_CAMERA, OBSTACLES, PLAYER_RADIUS, PORCH_CAMERA, ROOM } from './layout'
 
 const INTRO_DELAY = 0.55
 const INTRO_DURATION = 5.4
@@ -12,6 +12,12 @@ const FLY_DURATION = 1.9
 const LOOK_SENSITIVITY = 0.0026
 const MOVE_SPEED = 2.1
 const PITCH_LIMIT = 1.15
+const GALAXY_PITCH_LIMIT = 1.42
+const GALAXY_MOVE_SPEED = 1.15
+const GALAXY_LEASH = 4.5
+
+const _anchor = new THREE.Vector3(...GALAXY_ANCHOR)
+const _eulerFly = new THREE.Euler(0, 0, 0, 'YXZ')
 
 type Flight = {
   kind: 'intro' | 'fly'
@@ -95,6 +101,7 @@ export function PlayerRig() {
     flyNonce: 0,
   })
   const flight = useRef<Flight | null>(null)
+  const galaxyArmed = useRef(false)
   const keys = useRef(new Set<string>())
   const drag = useRef<{ id: number; x: number; y: number } | null>(null)
 
@@ -125,9 +132,10 @@ export function PlayerRig() {
       drag.current.x = e.clientX
       drag.current.y = e.clientY
       const r = rig.current
+      const pitchLimit = useSceneStore.getState().isGalaxyMode ? GALAXY_PITCH_LIMIT : PITCH_LIMIT
       // 「抓着场景拖」的直观手感：向右拖，视野向左转
       r.yaw += dx * LOOK_SENSITIVITY
-      r.pitch = THREE.MathUtils.clamp(r.pitch + dy * LOOK_SENSITIVITY, -PITCH_LIMIT, PITCH_LIMIT)
+      r.pitch = THREE.MathUtils.clamp(r.pitch + dy * LOOK_SENSITIVITY, -pitchLimit, pitchLimit)
     }
     const onPointerUp = (e: PointerEvent) => {
       if (drag.current?.id === e.pointerId) {
@@ -235,10 +243,30 @@ export function PlayerRig() {
         r.yaw = r.curYaw = _euler.y
         r.pitch = r.curPitch = _euler.x
         r.position.copy(cam.position)
-        r.position.y = EYE_HEIGHT
+        if (!store.isGalaxyMode) r.position.y = EYE_HEIGHT
         flight.current = null
         if (f.kind === 'intro') store.enterExplore()
       }
+      return
+    }
+
+    if (store.phase === 'explore' && galaxyArmed.current !== store.isGalaxyMode) {
+      galaxyArmed.current = store.isGalaxyMode
+      const end = new THREE.Vector3(...(store.isGalaxyMode ? GALAXY_CAMERA.position : HOME_CAMERA.position))
+      const look = new THREE.Vector3(...(store.isGalaxyMode ? GALAXY_CAMERA.lookAt : HOME_CAMERA.lookAt))
+      flight.current = {
+        kind: 'fly',
+        elapsed: 0,
+        duration: store.isGalaxyMode ? 2.4 : 2.2,
+        startPos: cam.position.clone(),
+        endPos: end,
+        startQuat: cam.quaternion.clone(),
+        endQuat: lookQuat(end, look),
+        curve: null,
+        lookFrom: new THREE.Vector3(),
+        lookTo: new THREE.Vector3(),
+      }
+      r.velocity.set(0, 0, 0)
       return
     }
 
@@ -250,26 +278,45 @@ export function PlayerRig() {
     if (moveF !== 0 || moveR !== 0) store.clearActiveSpot()
 
     // 手势：张开手掌移动 → 环顾与前后探索
+    const pitchLimit = store.isGalaxyMode ? GALAXY_PITCH_LIMIT : PITCH_LIMIT
+    if (!store.isGalaxyMode) r.pitch = THREE.MathUtils.clamp(r.pitch, -PITCH_LIMIT, PITCH_LIMIT)
     const gesture = gestureInput.active && !paused
     if (gesture) {
       r.yaw += gestureInput.yawRate * dt
-      r.pitch = THREE.MathUtils.clamp(r.pitch + gestureInput.pitchRate * dt, -PITCH_LIMIT, PITCH_LIMIT)
+      r.pitch = THREE.MathUtils.clamp(r.pitch + gestureInput.pitchRate * dt, -pitchLimit, pitchLimit)
     }
 
     r.curYaw += (r.yaw - r.curYaw) * damp(14, dt)
     r.curPitch += (r.pitch - r.curPitch) * damp(14, dt)
 
-    _forward.set(-Math.sin(r.curYaw), 0, -Math.cos(r.curYaw))
-    _right.set(Math.cos(r.curYaw), 0, -Math.sin(r.curYaw))
-    _target.set(0, 0, 0).addScaledVector(_forward, moveF + (gesture ? gestureInput.move : 0)).addScaledVector(_right, moveR)
-    if (_target.lengthSq() > 0) _target.normalize().multiplyScalar(MOVE_SPEED)
-    r.velocity.lerp(_target, damp(8, dt))
-    r.position.addScaledVector(r.velocity, dt)
-    resolveCollisions(r.position)
+    if (store.isGalaxyMode) {
+      _eulerFly.set(r.curPitch, r.curYaw, 0, 'YXZ')
+      _forward.set(0, 0, -1).applyEuler(_eulerFly)
+      _right.set(1, 0, 0).applyEuler(_eulerFly)
+      _target
+        .set(0, 0, 0)
+        .addScaledVector(_forward, moveF + (gesture ? gestureInput.move : 0))
+        .addScaledVector(_right, moveR)
+      if (_target.lengthSq() > 0) _target.normalize().multiplyScalar(GALAXY_MOVE_SPEED)
+      r.velocity.lerp(_target, damp(5, dt))
+      r.position.addScaledVector(r.velocity, dt)
+      const dist = r.position.distanceTo(_anchor)
+      if (dist > GALAXY_LEASH) {
+        r.position.lerp(_anchor, damp(2.2, dt) * ((dist - GALAXY_LEASH) / dist))
+      }
+    } else {
+      _forward.set(-Math.sin(r.curYaw), 0, -Math.cos(r.curYaw))
+      _right.set(Math.cos(r.curYaw), 0, -Math.sin(r.curYaw))
+      _target.set(0, 0, 0).addScaledVector(_forward, moveF + (gesture ? gestureInput.move : 0)).addScaledVector(_right, moveR)
+      if (_target.lengthSq() > 0) _target.normalize().multiplyScalar(MOVE_SPEED)
+      r.velocity.lerp(_target, damp(8, dt))
+      r.position.addScaledVector(r.velocity, dt)
+      resolveCollisions(r.position)
 
-    const speed = r.velocity.length()
-    r.walkPhase += dt * speed * 4.2
-    r.position.y = EYE_HEIGHT + Math.sin(r.walkPhase) * 0.012 * Math.min(1, speed)
+      const speed = r.velocity.length()
+      r.walkPhase += dt * speed * 4.2
+      r.position.y = EYE_HEIGHT + Math.sin(r.walkPhase) * 0.012 * Math.min(1, speed)
+    }
 
     cam.position.set(
       r.position.x + Math.sin(t * 0.55) * 0.005,

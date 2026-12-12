@@ -15,6 +15,7 @@ export function Lighting() {
   const lampDim = useAmbienceStore((s) => s.lampDim)
   const ambient = useRef<THREE.AmbientLight>(null)
   const hemisphere = useRef<THREE.HemisphereLight>(null)
+  const moon = useRef<THREE.DirectionalLight>(null)
   const door = useRef<THREE.PointLight>(null)
   const dream = useRef<THREE.PointLight>(null)
   const factor = useRef(1)
@@ -27,17 +28,18 @@ export function Lighting() {
     const k = 1 - Math.exp(-2.4 * Math.min(delta, 0.05))
     factor.current += ((lampDim ? 0.4 : 1) - factor.current) * k
     const f = factor.current
-    // 星河态：环境光转为静谧的深蓝梦境调，暖光只留壁炉余烬与烛光
+    // 星河态：室内光在雾幕升起前先暗下去，避免高光穿过雾
     const g = galaxyMorph.value
     if (ambient.current) {
-      ambient.current.intensity = THREE.MathUtils.lerp(0.06 * (0.5 + 0.5 * f), 0.16, g)
+      ambient.current.intensity = THREE.MathUtils.lerp(0.06 * (0.5 + 0.5 * f), 0.004, g)
       ambient.current.color.lerpColors(warmAmbient, dreamAmbient, g)
     }
     if (hemisphere.current) {
-      hemisphere.current.intensity = THREE.MathUtils.lerp(0.12 * (0.5 + 0.5 * f), 0.3, g)
+      hemisphere.current.intensity = THREE.MathUtils.lerp(0.12 * (0.5 + 0.5 * f), 0.004, g)
       hemisphere.current.color.lerpColors(warmSky, dreamSky, g)
     }
-    if (door.current) door.current.intensity = 2.2 * f * (1 - 0.7 * g)
+    if (moon.current) moon.current.intensity = THREE.MathUtils.lerp(2.4, 0.012, g)
+    if (door.current) door.current.intensity = THREE.MathUtils.lerp(2.2 * f, 0.01, g)
     if (dream.current) dream.current.intensity = 3.2 * g
   })
 
@@ -48,6 +50,7 @@ export function Lighting() {
 
       {/* 窗外清冷月蓝光：穿过木格窗在地板上拉出真实的窗格光影 */}
       <directionalLight
+        ref={moon}
         castShadow
         position={[3.4, 6.2, -11]}
         intensity={2.4}

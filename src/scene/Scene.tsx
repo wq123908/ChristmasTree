@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import { Door } from './Door'
 import { Effects } from './Effects'
 import { Galaxy } from './Galaxy'
+import { StarfieldDome } from './StarfieldDome'
+import { GalaxySpotGate, HomeFadeGroup } from './HomeFadeGroup'
 import { GesturePicker } from './GesturePicker'
 import { HeroStars } from './HeroStars'
 import { PORCH_CAMERA } from './layout'
@@ -30,12 +32,12 @@ export function Scene() {
     <Canvas
       className="h-full w-full"
       shadows="percentage"
-      dpr={[1, 1.75]}
+      dpr={[1, 1.5]}
       camera={{ fov: 40, near: 0.08, far: 220, position: PORCH_CAMERA.position }}
-      gl={{ antialias: false, powerPreference: 'high-performance' }}
+      gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
       onCreated={({ gl }) => {
-        gl.toneMapping = THREE.ACESFilmicToneMapping
-        gl.toneMappingExposure = 1
+        // ACES 只在 Effects 里做一次，避免和后期管线叠成两遍色调映射
+        gl.toneMapping = THREE.NoToneMapping
         gl.outputColorSpace = THREE.SRGBColorSpace
       }}
     >
@@ -44,30 +46,32 @@ export function Scene() {
       <PlayerRig />
       <GesturePicker />
       <Lighting />
-      <Outside />
-      <Room />
-      <RoomDetails />
-      <SheerCurtains />
-      <Porch />
-      <Door />
-      <EntryZone />
+      <GalaxySpotGate />
+
+      <HomeFadeGroup>
+        <Outside />
+        <Room />
+        <RoomDetails />
+        <SheerCurtains />
+        <Porch />
+        <Door />
+        <EntryZone />
+        <PhotoWall />
+        <FireplaceSofa />
+        <RoundRug />
+        <Bookshelf />
+        <FloorPlant />
+        <DeskZone />
+        <WindowBay />
+        <LightShafts />
+        <Sparkles count={130} scale={[7.4, 2.8, 6.4]} position={[0, 1.7, 0]} size={1.3} speed={0.14} opacity={0.5} color="#f0d9a8" />
+      </HomeFadeGroup>
+
       <ChristmasTree />
       <Galaxy />
+      <StarfieldDome />
       <HeroStars />
       <MeteorShower />
-      <PhotoWall />
-      <FireplaceSofa />
-      <RoundRug />
-      <Bookshelf />
-      <FloorPlant />
-      <DeskZone />
-      <WindowBay />
-
-      {/* 丁达尔窗光光束 */}
-      <LightShafts />
-
-      {/* 空气中缓慢浮游的金色微尘 */}
-      <Sparkles count={130} scale={[7.4, 2.8, 6.4]} position={[0, 1.7, 0]} size={1.3} speed={0.14} opacity={0.5} color="#f0d9a8" />
 
       {/* 所有交互点的空间胶囊（统一 DOM 叠加层） */}
       <SpotCapsules />

@@ -32,6 +32,7 @@ function HeroStar({
   const burst = useRef<THREE.SpriteMaterial>(null)
   const halo = useRef<THREE.SpriteMaterial>(null)
   const ringMaterial = useRef<THREE.MeshBasicMaterial>(null)
+  const ringBMaterial = useRef<THREE.MeshBasicMaterial>(null)
   const core = useRef<THREE.MeshBasicMaterial>(null)
   const heart = useRef(0)
 
@@ -60,19 +61,20 @@ function HeroStar({
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05)
     const t = clock.getElapsedTime()
-    const appear = smooth(0.72, 1, galaxyMorph.value)
+    const appear = smooth(0.62, 0.92, galaxyMorph.value)
     heart.current += ((finale ? 1 : 0) - heart.current) * (1 - Math.exp(-2.2 * dt))
     const starGroup = group.current
     if (!starGroup) return
     starGroup.visible = appear > 0.01
     starGroup.position.lerpVectors(base, target, heart.current)
-    const scale = appear * (star.kind === 'heart' ? 1.55 : 1) * (lit ? 1.25 : 1) * (1 + 0.05 * Math.sin(t * 1.7 + index))
+    const scale = appear * (star.kind === 'heart' ? 1.7 : 1.18) * (lit ? 1.22 : 1) * (1 + 0.05 * Math.sin(t * 1.7 + index))
     starGroup.scale.setScalar(Math.max(scale, 0.0001))
     if (ringA.current) ringA.current.rotation.z += dt * 0.5
     if (ringB.current) ringB.current.rotation.z -= dt * 0.32
     if (burst.current) burst.current.opacity = appear * (lit ? 1 : 0.72) * (0.85 + 0.15 * Math.sin(t * 2.3 + index))
     if (halo.current) halo.current.opacity = appear * (lit ? 0.85 : 0.4) * (0.8 + 0.2 * Math.sin(t * 1.4 + index * 2))
     if (ringMaterial.current) ringMaterial.current.opacity = appear * (lit ? 0.8 : 0.45)
+    if (ringBMaterial.current) ringBMaterial.current.opacity = appear * (lit ? 0.55 : 0.28)
     if (core.current) core.current.opacity = appear
   })
 
@@ -117,7 +119,7 @@ function HeroStar({
         </mesh>
         <mesh ref={ringB} rotation={[1.45, -0.5, 0]}>
           <torusGeometry args={[0.17, 0.002, 8, 72]} />
-          <meshBasicMaterial color={GOLD_LINE} transparent opacity={0.5} />
+          <meshBasicMaterial ref={ringBMaterial} color={GOLD_LINE} transparent opacity={0} />
         </mesh>
       </group>
     </InteractiveSpot>
@@ -150,7 +152,7 @@ function StarLines({ groups }: { groups: React.MutableRefObject<(THREE.Group | n
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05)
-    const appear = smooth(0.72, 1, galaxyMorph.value)
+    const appear = smooth(0.62, 0.92, galaxyMorph.value)
     const heartGroup = groups.current[heartIndex]
     const { litWhispers, finaleActive } = useGalaxyStore.getState()
     heart.current += ((finaleActive ? 1 : 0) - heart.current) * (1 - Math.exp(-2.2 * dt))
