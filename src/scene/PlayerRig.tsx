@@ -15,6 +15,8 @@ const PITCH_LIMIT = 1.15
 const GALAXY_PITCH_LIMIT = 1.42
 const GALAXY_MOVE_SPEED = 1.15
 const GALAXY_LEASH = 4.5
+const GALAXY_Y_MIN = 0.2
+const GALAXY_Y_MAX = 3.7
 
 const _anchor = new THREE.Vector3(...GALAXY_ANCHOR)
 const _eulerFly = new THREE.Euler(0, 0, 0, 'YXZ')
@@ -303,6 +305,15 @@ export function PlayerRig() {
       const dist = r.position.distanceTo(_anchor)
       if (dist > GALAXY_LEASH) {
         r.position.lerp(_anchor, damp(2.2, dt) * ((dist - GALAXY_LEASH) / dist))
+      }
+      if (r.position.y < GALAXY_Y_MIN) {
+        const lift = damp(4, dt)
+        r.position.y = THREE.MathUtils.lerp(r.position.y, GALAXY_Y_MIN, lift)
+        if (r.velocity.y < 0) r.velocity.y *= 1 - lift
+      } else if (r.position.y > GALAXY_Y_MAX) {
+        const drop = damp(4, dt)
+        r.position.y = THREE.MathUtils.lerp(r.position.y, GALAXY_Y_MAX, drop)
+        if (r.velocity.y > 0) r.velocity.y *= 1 - drop
       }
     } else {
       _forward.set(-Math.sin(r.curYaw), 0, -Math.cos(r.curYaw))

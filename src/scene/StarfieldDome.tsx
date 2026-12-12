@@ -84,7 +84,7 @@ const SHELL_FRAG = /* glsl */ `
 
   vec3 nebula(vec3 dir, vec3 axis, vec3 primary, vec3 secondary) {
     float ang = max(dot(dir, axis), 0.0);
-    float lobe = pow(ang, 22.0);
+    float lobe = pow(ang, 26.0);
     vec3 p = dir * 3.6 + axis * 1.8;
     float w = fbmLow(p);
     float fil = fbmLow(p * 1.85 + vec3(w, w * 1.35, w * 0.55) * 1.6);
@@ -164,23 +164,10 @@ const SHELL_FRAG = /* glsl */ `
     vec3 col = night + bandCol * glow * 0.38;
     col = mix(col, vec3(0.032, 0.016, 0.03), dustMask * 0.82);
 
-    vec3 frontAxis = normalize(vec3(0.30, -0.16, -1.0));
-    float frontAng = max(dot(dir, frontAxis), 0.0);
-    float frontLobe = pow(frontAng, 12.0);
-    vec3 frontP = dir * 2.15 + frontAxis * 1.3;
-    float frontW = fbmLow(frontP);
-    float frontFil = fbmLow(frontP * 1.28 + vec3(frontW * 1.25, frontW * 0.45, 0.2));
-    float frontSoft = smoothstep(0.2, 0.8, frontFil);
-    float frontVeil = smoothstep(0.16, 0.74, frontW);
-    float frontMask = frontLobe * (0.4 + 0.6 * frontSoft) * (0.48 + 0.52 * frontVeil);
-    vec3 frontRose = vec3(0.86, 0.46, 0.60);
-    vec3 frontViolet = vec3(0.62, 0.40, 0.84);
-    vec3 frontWarm = mix(frontRose, frontViolet, 0.46);
-    vec3 frontTint = mix(vec3(0.22, 0.62, 0.74), frontWarm, 0.72);
-    col += frontTint * frontMask * 0.3;
-    col += vec3(0.52, 0.30, 0.40) * pow(max(dot(dir, normalize(vec3(0.12, -0.04, -1.0))), 0.0), 8.0) * 0.028;
-    col += nebula(dir, normalize(vec3(-0.78, 0.62, 0.58)), vec3(0.490, 0.361, 1.0), vec3(0.408, 0.722, 1.0)) * 0.48;
-    col += nebula(dir, normalize(vec3(0.84, 0.14, 0.7)), vec3(1.0, 0.678, 0.400), vec3(0.851, 0.345, 0.549)) * 0.48;
+    vec3 nebulaViolet = vec3(0.42, 0.32, 0.78);
+    vec3 nebulaIce = vec3(0.42, 0.70, 0.95);
+    col += nebula(dir, normalize(vec3(-0.78, 0.62, 0.58)), nebulaViolet, nebulaIce) * 0.16;
+    col += nebula(dir, normalize(vec3(0.84, 0.14, 0.7)), nebulaViolet, nebulaIce) * 0.16;
 
     float bandBoost = exp(-lat * lat * 36.0);
     float stars = pinpricks(dir, 72.0, 0.58, 0.15, bandBoost * 1.8);

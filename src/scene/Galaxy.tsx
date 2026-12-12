@@ -10,7 +10,6 @@ import { TREE } from './layout'
 import { FOLIAGE, radiusAt, Y_BASE } from './treeShape'
 
 const COUNT = 24000
-const BAND_FRACTION = 0.6
 const HUB_Y = 1.6
 
 /** 与 StarfieldDome 同一银道面：银心在正前方，倾角 38°。 */
@@ -83,9 +82,9 @@ const VERT = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(-mv.z, 0.2);
-    float nearFade = smoothstep(0.28, 0.75, dist);
+    float nearFade = smoothstep(0.35, 0.85, dist);
     float twinkle = 0.84 + 0.16 * sin(uTime * (0.7 + aPhase * 1.4) + aPhase * 40.0);
-    gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (10.0 / dist), 0.9, 11.0 * uPixelRatio);
+    gl_PointSize = clamp(aSize * (0.82 + 0.25 * twinkle) * uPixelRatio * (22.0 / dist), 1.1, 10.5 * uPixelRatio);
     vAlpha = mix(0.16, 0.58, e) * twinkle * mix(1.0, nearFade, e);
     vColor = mix(vec3(1.0, 0.86, 0.62), aColor, e);
     vSparkle = aSparkle * twinkle * e;
@@ -116,6 +115,12 @@ const IVORY = new THREE.Color('#fff6ea')
 const GOLD = new THREE.Color('#f3d2a2')
 const ICE = new THREE.Color('#c5d6ff')
 const ROSE = new THREE.Color('#e7b7c6')
+const ARM_GOLD = new THREE.Color('#ffd89e')
+const ARM_ROSE = new THREE.Color('#f0a8c8')
+const ARM_ICE = new THREE.Color('#b4d4ff')
+const ARM_VIOLET = new THREE.Color('#c4b0ff')
+const ARM_COUNT = Math.floor(COUNT * 0.45)
+const BAND_COUNT = Math.floor(COUNT * 0.35)
 
 const _forward = new THREE.Vector3()
 const _center = new THREE.Vector3()
@@ -175,18 +180,33 @@ export function Galaxy() {
         tree[i * 3 + 2] = TREE.z + Math.sin(angle) * r
       }
 
-      const inBand = rng() < BAND_FRACTION
-      if (inBand) {
+      let inBand = false
+      if (i < ARM_COUNT) {
+        const arm = i & 1
+        const u = Math.pow(rng(), 0.78)
+        const radius = 3.0 + u * 13.0
+        const theta = arm * Math.PI + u * Math.PI * 3.2 + (rng() - 0.5) * (0.25 + u * 0.45)
+        const y = -0.15 + u * 7.35 + (rng() - 0.5) * (0.45 + u * 1.1)
+        _dir.set(Math.cos(theta) * radius, y, Math.sin(theta) * radius)
+        if (arm === 0) {
+          scratch.copy(ARM_GOLD)
+          if (rng() < 0.22) scratch.lerp(ARM_ROSE, 0.55)
+        } else {
+          scratch.copy(ARM_ICE)
+          if (rng() < 0.22) scratch.lerp(ARM_VIOLET, 0.55)
+        }
+      } else if (i < ARM_COUNT + BAND_COUNT) {
+        inBand = true
         const lon = rng() < 0.36 ? gaussian() * 1.7 : rng() * Math.PI * 2
         const bulge = Math.exp(-lon * lon * 1.05)
         let lat = gaussian() * (0.05 + bulge * 0.085)
         const lane = Math.sin(lon * 2.3 + 0.45) * 0.032 + Math.sin(lon * 5.4 - 0.6) * 0.016
         const gap = 0.016 + bulge * 0.014
         if (Math.abs(lat - lane) < gap) lat += Math.sign(lat - lane || 1) * (0.05 + rng() * 0.045)
-        const radius = bulge > 0.5 && rng() < 0.42 ? 4.5 + rng() * 8.5 : 4.5 + Math.pow(rng(), 0.78) * 13.5
+        const radius = 8 + rng() * 14
         placeOnBand(lon, lat, radius, _dir)
       } else {
-        const radius = 2.2 + Math.pow(rng(), 0.72) * 11.8
+        const radius = 2.4 + rng() * 10.6
         const theta = rng() * Math.PI * 2
         const phi = Math.acos(2 * rng() - 1)
         _dir.set(
@@ -199,12 +219,14 @@ export function Galaxy() {
       galaxy[i * 3 + 1] = _dir.y
       galaxy[i * 3 + 2] = _dir.z
 
-      const roll = rng()
-      if (roll < 0.05) scratch.copy(ROSE)
-      else if (roll < 0.28) scratch.copy(ICE)
-      else if (roll < 0.62) scratch.copy(IVORY)
-      else scratch.copy(GOLD)
-      const dim = inBand ? 0.82 + rng() * 0.28 : 0.66 + rng() * 0.28
+      if (i >= ARM_COUNT) {
+        const roll = rng()
+        if (roll < 0.05) scratch.copy(ROSE)
+        else if (roll < 0.28) scratch.copy(ICE)
+        else if (roll < 0.62) scratch.copy(IVORY)
+        else scratch.copy(GOLD)
+      }
+      const dim = i < ARM_COUNT ? 1 : inBand ? 0.82 + rng() * 0.28 : 0.66 + rng() * 0.28
       colors[i * 3] = scratch.r * dim
       colors[i * 3 + 1] = scratch.g * dim
       colors[i * 3 + 2] = scratch.b * dim
