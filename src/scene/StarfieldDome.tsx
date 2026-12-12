@@ -8,8 +8,8 @@ const STAR_COUNT = 6000
 const EYE_Y = 1.6
 
 /**
- * 与 Galaxy.tsx 共用的银道面：银心指向正前方偏上，银带相对水平倾斜 38°。
- * 推门进入星河后，不转头就能看见斜贯视野的银心。
+ * 与 Galaxy.tsx 共用的银道面：银心指向正前方偏上，银带相对水平倾斜 58°。
+ * 推门进入星河后，头顶到正前方是同一条高对比垂落银带。
  */
 const GALACTIC_CENTER = new THREE.Vector3(0.08, 0.22, -1).normalize()
 const GALACTIC_TILT = (58 * Math.PI) / 180
@@ -82,27 +82,15 @@ const SHELL_FRAG = /* glsl */ `
     return 0.62 * vnoise(p) + 0.38 * vnoise(p * 2.05 + vec3(1.7, 8.3, 2.2));
   }
 
-  vec3 nebula(vec3 dir, vec3 axis, vec3 primary, vec3 secondary) {
-    float ang = max(dot(dir, axis), 0.0);
-    float lobe = pow(ang, 26.0);
-    vec3 p = dir * 3.6 + axis * 1.8;
-    float w = fbmLow(p);
-    float fil = fbmLow(p * 1.85 + vec3(w, w * 1.35, w * 0.55) * 1.6);
-    float threads = smoothstep(0.4, 0.78, fil);
-    float veil = smoothstep(0.32, 0.7, w);
-    float mask = lobe * threads * (0.25 + 0.75 * veil);
-    return mix(secondary, primary, threads) * mask;
-  }
-
-  float pinpricks(vec3 dir, float scale, float gate, float radius, float latBoost) {
+  float starGrid(vec3 dir, float scale, float gate, float radius) {
     vec3 grid = dir * scale;
     vec3 ip = floor(grid);
     float h = hash13(ip);
     float on = step(gate, h);
     vec3 jitter = vec3(hash13(ip + 0.17), hash13(ip + 0.41), hash13(ip + 0.73)) - 0.5;
-    float d = length(fract(grid) - 0.5 - jitter * 0.75);
-    float tw = 0.78 + 0.22 * sin(uTime * (0.35 + h * 1.4) + h * 30.0);
-    return on * smoothstep(radius, 0.0, d) * tw * (0.45 + latBoost) * 1.38;
+    float d = length(fract(grid) - 0.5 - jitter * 0.72);
+    float tw = 0.74 + 0.26 * sin(uTime * (0.4 + h * 1.1) + h * 36.0);
+    return on * smoothstep(radius, 0.0, d) * tw;
   }
 
   void main() {
@@ -113,19 +101,40 @@ const SHELL_FRAG = /* glsl */ `
     float lat = asin(clamp(gz, -1.0, 1.0));
     float lon = atan(gy, gx);
 
-    float core = exp(-lon * lon * 1.2) * exp(-lat * lat * 12.0);
-    float halfWidth = 0.07 + 0.12 * exp(-lon * lon * 0.48);
+    vec3 nightA = vec3(0.00784, 0.01569, 0.05098);
+    vec3 nightB = vec3(0.014, 0.028, 0.09);
+    vec3 col = mix(nightA, nightB, smoothstep(-0.35, 0.82, dir.y));
+
+    vec3 baseP = dir * 1.45;
+    vec3 warp = vec3(
+      fbmLow(baseP),
+      fbmLow(baseP + vec3(4.2, 1.3, 2.1)),
+      fbmLow(baseP + vec3(1.1, 3.4, 5.2))
+    );
+    float body = fbm(dir * 2.6 + (warp - 0.5) * 1.35);
+    float silk = fbm(dir * 5.8 + warp * 0.85);
+    float density = smoothstep(0.56, 0.9, body);
+    float right = smoothstep(-0.2, 0.75, dir.x);
+    vec3 nebCol = mix(vec3(0.18, 0.05, 0.28), vec3(0.03, 0.14, 0.34), right);
+    float roseEdge = smoothstep(0.55, 0.86, silk) * smoothstep(0.92, 0.64, body);
+    nebCol = mix(nebCol, vec3(0.32, 0.08, 0.20), roseEdge * 0.7);
+    float nebAmt = mix(0.05, 0.16, density) * (0.35 + 0.65 * smoothstep(0.45, 0.85, silk));
+    float absorb = smoothstep(0.52, 0.84, fbmLow(dir * 1.15 + vec3(2.2, 7.4, 1.1))) * density;
+    col += nebCol * nebAmt * (1.0 - absorb * 0.75);
+
+    float zenithBoost = 1.0 + 0.60 * smoothstep(0.12, 0.85, dir.y);
+    float core = exp(-lon * lon * 1.05) * exp(-lat * lat * 9.0);
+    float halfWidth = 0.05 + 0.07 * exp(-lon * lon * 0.55);
     float disk = exp(-(lat * lat) / (halfWidth * halfWidth));
-    disk *= 0.08 + 0.92 * exp(-lon * lon * 0.55);
+    disk *= 0.16 + 0.84 * exp(-lon * lon * 0.38);
 
     float along = fbm(vec3(lon * 1.7, lat * 3.2, 0.35) + vec3(0.0, uTime * 0.002, 0.0));
     float detail = fbm(vec3(lon * 3.8, lat * 5.2 + along * 0.35, 2.2));
-    float clumps = smoothstep(0.38, 0.76, along);
-    float fibers = smoothstep(0.45, 0.8, detail);
-    float glow = disk * (0.16 + 0.9 * clumps) * (0.38 + 0.75 * fibers);
-    glow += core * (0.26 + 0.48 * fibers);
+    float clumps = smoothstep(0.36, 0.74, along);
+    float fibers = smoothstep(0.42, 0.8, detail);
+    float glow = disk * (0.2 + 1.0 * clumps) * (0.42 + 0.8 * fibers);
+    glow += core * (0.34 + 0.55 * fibers);
 
-    // 两层域扭曲：暗尘沿银道撕成云絮，而不是一条笔直黑带
     vec3 dustP = vec3(gx, gz, gy) * 3.1;
     vec3 q = vec3(
       fbmLow(dustP),
@@ -144,32 +153,24 @@ const SHELL_FRAG = /* glsl */ `
     float lanes = smoothstep(0.42, 0.8, field) * (0.25 + 0.75 * smoothstep(0.36, 0.76, shreds));
     lanes *= exp(-lat * lat * 16.0) * smoothstep(0.0, 0.22, disk);
     float dustMask = smoothstep(0.06, 0.82, lanes);
-    glow *= 1.0 - dustMask * 0.88;
-    glow = pow(max(glow, 0.0), 1.45);
+    glow *= 1.0 - dustMask * 0.92;
+    glow = pow(max(glow, 0.0), 1.5);
 
-    vec3 nightA = vec3(0.00784, 0.01569, 0.05098);
-    vec3 nightB = vec3(0.01961, 0.03922, 0.10980);
-    vec3 night = mix(nightA, nightB, smoothstep(-0.25, 0.8, dir.y));
-    vec3 outer = vec3(0.11, 0.21, 0.48);
-    vec3 filament = vec3(0.46, 0.58, 0.86);
-    vec3 heartCol = vec3(0.86, 0.70, 0.56);
-    float heart = pow(max(core, 0.0), 2.2);
+    vec3 outerCol = mix(vec3(0.06, 0.16, 0.52), vec3(0.18, 0.10, 0.44), smoothstep(-0.8, 0.8, lon));
+    vec3 midCol = mix(vec3(0.26, 0.56, 1.0), vec3(0.76, 0.34, 0.68), fibers);
+    vec3 heartCol = vec3(1.0, 0.78, 0.50);
+    float heart = pow(max(core, 0.0), 2.0);
+    vec3 bandCol = mix(outerCol, midCol, smoothstep(0.08, 0.52, glow));
+    bandCol = mix(bandCol, heartCol, clamp(heart, 0.0, 0.78));
+    col += bandCol * min(glow, 0.85) * 0.4 * zenithBoost;
+    col = mix(col, vec3(0.01, 0.016, 0.04), dustMask * 0.82);
 
-    vec3 bandCol = mix(outer, filament, smoothstep(0.06, 0.48, glow));
-    bandCol = mix(bandCol, heartCol, clamp(heart, 0.0, 0.72));
-    vec3 col = night + bandCol * glow * 0.65;
-    col = mix(col, vec3(0.012, 0.018, 0.045), dustMask * 0.9);
-
-    vec3 nebulaViolet = vec3(0.42, 0.32, 0.78);
-    vec3 nebulaIce = vec3(0.42, 0.70, 0.95);
-    col += nebula(dir, normalize(vec3(-0.78, 0.62, 0.58)), nebulaViolet, nebulaIce) * 0.16;
-    col += nebula(dir, normalize(vec3(0.84, 0.14, 0.7)), nebulaViolet, nebulaIce) * 0.16;
-
-    float bandBoost = exp(-lat * lat * 36.0);
-    float stars = pinpricks(dir, 72.0, 0.58, 0.15, bandBoost * 1.8);
-    stars += pinpricks(dir, 148.0, 0.8, 0.11, bandBoost * 2.6) * 0.85;
-    vec3 starCol = mix(vec3(0.74, 0.84, 1.0), vec3(1.0, 0.93, 0.8), hash13(floor(dir * 72.0) + 3.0));
-    col += starCol * stars * (0.35 + 0.9 * bandBoost);
+    float bandGate = smoothstep(0.15, 0.42, disk) * (1.0 - smoothstep(0.2, 0.8, dustMask));
+    float micro = starGrid(dir, 240.0, 0.78, 0.055);
+    micro += starGrid(dir, 480.0, 0.9, 0.04) * 0.65;
+    vec3 jewel = mix(vec3(0.96, 0.98, 1.0), vec3(0.62, 0.84, 1.0), hash13(floor(dir * 240.0)));
+    jewel = mix(jewel, vec3(1.0, 0.86, 0.58), step(0.78, hash13(floor(dir * 240.0) + 8.0)));
+    col += jewel * micro * bandGate * zenithBoost * 0.4;
 
     gl_FragColor = vec4(col, uFade);
   }
@@ -194,7 +195,7 @@ const STAR_VERT = /* glsl */ `
     float dist = max(-mv.z, 1.0);
     gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (112.0 / dist), 1.15, 9.0 * uPixelRatio);
     vBright = aBright;
-    vAlpha = uFade * twinkle * 1.38;
+    vAlpha = uFade * twinkle * 1.656;
     vColor = aColor;
     gl_Position = projectionMatrix * mv;
   }

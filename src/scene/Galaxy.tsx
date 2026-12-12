@@ -83,14 +83,17 @@ const VERT = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(-mv.z, 0.2);
-    float nearFade = smoothstep(4.0, 10.5, dist);
+    float nearFade = smoothstep(4.0, 10.0, dist);
     float twinkle = 0.86 + 0.14 * sin(uTime * (0.55 + aPhase * 1.1) + aPhase * 40.0);
     if (aLayer > 0.5) {
-      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (14.0 / dist), 0.9, 2.6 * uPixelRatio);
-      vAlpha = mix(0.14, 0.54, e) * twinkle * nearFade;
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (14.0 / dist), 0.95, 2.5 * uPixelRatio);
+      vAlpha = mix(0.15, 0.58, e) * twinkle * nearFade;
     } else {
-      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (34.0 / dist), 1.05, 4.4 * uPixelRatio);
-      vAlpha = mix(0.18, 0.88, e) * twinkle;
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (38.0 / dist), 1.15, 4.8 * uPixelRatio);
+      vAlpha = mix(0.18, 0.62, e) * twinkle;
+      float topBoost = 1.0 + 0.32 * smoothstep(10.0, 48.0, pos.y);
+      gl_PointSize *= topBoost;
+      vAlpha = min(vAlpha * topBoost, 0.72);
     }
     vColor = mix(vec3(1.0, 0.86, 0.62), aColor, e);
     vSparkle = aSparkle;
@@ -115,11 +118,11 @@ const FRAG = /* glsl */ `
   }
 `
 
-const IVORY = new THREE.Color('#fff6ea')
-const ICE = new THREE.Color('#bfd6ff')
-const GOLD = new THREE.Color('#f3d2a2')
-const ROSE = new THREE.Color('#e7b7c6')
-const FAR_COUNT = 18720
+const DIAMOND = new THREE.Color('#ffffff')
+const SEA = new THREE.Color('#8ecaff')
+const ROSE = new THREE.Color('#ffbddc')
+const GOLD = new THREE.Color('#ffe0a3')
+const FAR_COUNT = 19200
 
 const _forward = new THREE.Vector3()
 const _center = new THREE.Vector3()
@@ -182,12 +185,12 @@ export function Galaxy() {
       if (i < FAR_COUNT) {
         let placed = false
         for (let guard = 0; guard < 16 && !placed; guard++) {
-          const lon = rng() < 0.7 ? -1.1 + rng() * 2.2 : -Math.PI + rng() * Math.PI * 2
+          const lon = -1.45 + rng() * 2.9
           const u1 = Math.max(1e-7, rng())
           const u2 = rng()
-          const lat = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2) * 0.14
-          if (Math.abs(lat) < 0.038 && rng() < 0.65) continue
-          const radius = 46 + rng() * 46
+          const lat = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2) * 0.13
+          if (Math.abs(lat) < 0.032 && rng() < 0.65) continue
+          const radius = 44 + rng() * 44
           placeOnBand(lon, lat, radius, _dir)
           placed = true
         }
@@ -199,7 +202,7 @@ export function Galaxy() {
       } else {
         let clear = false
         for (let guard = 0; guard < 12 && !clear; guard++) {
-          const radius = 11 + rng() * 31
+          const radius = 11 + rng() * 27
           const theta = rng() * Math.PI * 2
           const phi = Math.acos(2 * rng() - 1)
           _dir.set(
@@ -208,9 +211,9 @@ export function Galaxy() {
             radius * Math.sin(phi) * Math.sin(theta),
           )
           const dx = _dir.x
-          const dy = _dir.y + 20.2
-          const dz = _dir.z + 20
-          clear = dx * dx + dy * dy + dz * dz > 18.5 * 18.5
+          const dy = _dir.y + 19
+          const dz = _dir.z + 18
+          clear = dx * dx + dy * dy + dz * dz > 17.4 * 17.4
         }
         layers[i] = 1
         sparkles[i] = 0
@@ -221,10 +224,10 @@ export function Galaxy() {
       galaxy[i * 3 + 2] = _dir.z
 
       const roll = rng()
-      if (roll < 0.45) scratch.copy(IVORY)
-      else if (roll < 0.8) scratch.copy(ICE)
-      else if (roll < 0.95) scratch.copy(GOLD)
-      else scratch.copy(ROSE)
+      if (roll < 0.4) scratch.copy(DIAMOND)
+      else if (roll < 0.7) scratch.copy(SEA)
+      else if (roll < 0.85) scratch.copy(ROSE)
+      else scratch.copy(GOLD)
       colors[i * 3] = scratch.r
       colors[i * 3 + 1] = scratch.g
       colors[i * 3 + 2] = scratch.b
