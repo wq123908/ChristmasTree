@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { Door } from './Door'
 import { Effects } from './Effects'
 import { Galaxy } from './Galaxy'
+import { CosmicWonders } from './CosmicWonders'
 import { StarfieldDome } from './StarfieldDome'
 import { GalaxySpotGate, HomeFadeGroup } from './HomeFadeGroup'
 import { GesturePicker } from './GesturePicker'
@@ -70,6 +71,7 @@ export function Scene() {
       <ChristmasTree />
       <Galaxy />
       <StarfieldDome />
+      <CosmicWonders />
       <HeroStars />
       <MeteorShower />
 

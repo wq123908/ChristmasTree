@@ -78,6 +78,22 @@ const SHELL_FRAG = /* glsl */ `
     return v;
   }
 
+  float fbmLow(vec3 p) {
+    return 0.62 * vnoise(p) + 0.38 * vnoise(p * 2.05 + vec3(1.7, 8.3, 2.2));
+  }
+
+  vec3 nebula(vec3 dir, vec3 axis, vec3 primary, vec3 secondary) {
+    float ang = max(dot(dir, axis), 0.0);
+    float lobe = pow(ang, 16.0);
+    vec3 p = dir * 3.6 + axis * 1.8;
+    float w = fbmLow(p);
+    float fil = fbmLow(p * 1.85 + vec3(w, w * 1.35, w * 0.55) * 1.6);
+    float threads = smoothstep(0.4, 0.78, fil);
+    float veil = smoothstep(0.32, 0.7, w);
+    float mask = lobe * threads * (0.25 + 0.75 * veil);
+    return mix(secondary, primary, threads) * mask;
+  }
+
   float pinpricks(vec3 dir, float scale, float gate, float radius, float latBoost) {
     vec3 grid = dir * scale;
     vec3 ip = floor(grid);
@@ -109,29 +125,44 @@ const SHELL_FRAG = /* glsl */ `
     float glow = disk * (0.16 + 0.9 * clumps) * (0.38 + 0.75 * fibers);
     glow += core * (0.26 + 0.48 * fibers);
 
-    float dust = fbm(vec3(lon * 2.2, 0.45, 1.3));
-    float dustBreak = fbm(vec3(lon * 4.4, lat * 7.0, 3.1));
-    float warp = (dust - 0.5) * 0.05 + (dustBreak - 0.5) * 0.016;
-    float riftLat = lat - warp;
-    float spine = exp(-riftLat * riftLat * 360.0);
-    float bay = smoothstep(0.58, 0.84, dust) * exp(-lat * lat * 70.0);
-    float lanes = spine * (0.75 + 0.25 * smoothstep(0.28, 0.62, dustBreak)) + bay * 0.28;
-    lanes *= smoothstep(0.03, 0.16, disk);
-    float absorb = clamp(lanes * 1.35, 0.0, 0.98);
-    glow *= 1.0 - absorb;
+    // 两层域扭曲：暗尘沿银道撕成云絮，而不是一条笔直黑带
+    vec3 dustP = vec3(gx, gz, gy) * 3.1;
+    vec3 q = vec3(
+      fbmLow(dustP),
+      fbmLow(dustP + vec3(5.2, 1.3, 2.8)),
+      fbmLow(dustP + vec3(1.7, 4.4, 8.1))
+    );
+    vec3 warped = dustP + (q - 0.5) * 2.4;
+    vec3 r = vec3(
+      fbmLow(warped + q * 1.2 + vec3(1.2, 8.4, 0.6)),
+      fbmLow(warped + q * 1.2 + vec3(7.1, 0.5, 2.2)),
+      fbmLow(warped + q * 1.2 + vec3(0.4, 3.6, 6.5))
+    );
+    vec3 dustW = warped + (r - 0.5) * 1.9;
+    float field = fbm(dustW);
+    float shreds = fbmLow(dustW * 1.8 + vec3(2.0, 5.5, 1.1));
+    float lanes = smoothstep(0.42, 0.8, field) * (0.25 + 0.75 * smoothstep(0.36, 0.76, shreds));
+    lanes *= exp(-lat * lat * 16.0) * smoothstep(0.0, 0.22, disk);
+    float dustMask = smoothstep(0.06, 0.82, lanes);
+    glow *= 1.0 - dustMask * 0.88;
 
     vec3 nightA = vec3(0.0078, 0.0157, 0.0392);
     vec3 nightB = vec3(0.0235, 0.0431, 0.0941);
     vec3 night = mix(nightA, nightB, smoothstep(-0.25, 0.8, dir.y));
-    vec3 gold = vec3(0.953, 0.824, 0.635);
-    vec3 silver = vec3(0.722, 0.800, 0.941);
-    vec3 violet = vec3(0.42, 0.38, 0.58);
-    vec3 ink = vec3(0.05, 0.024, 0.04);
+    vec3 amber = vec3(0.97, 0.68, 0.36);
+    vec3 roseGold = vec3(0.90, 0.50, 0.46);
+    vec3 silver = vec3(0.74, 0.82, 0.95);
+    vec3 violet = vec3(0.42, 0.36, 0.58);
 
-    vec3 bandCol = mix(violet, silver, smoothstep(0.02, 0.28, glow));
-    bandCol = mix(bandCol, gold, clamp(core * 1.15, 0.0, 1.0));
-    vec3 col = night + bandCol * glow * 0.82;
-    col = mix(col, vec3(0.028, 0.014, 0.026), smoothstep(0.2, 0.82, absorb));
+    vec3 bandCol = mix(violet, silver, smoothstep(0.02, 0.3, glow));
+    bandCol = mix(bandCol, amber, clamp(core * 1.25, 0.0, 1.0));
+    bandCol = mix(bandCol, roseGold, clamp(pow(core, 2.5) * 0.8, 0.0, 0.42));
+    vec3 col = night + bandCol * glow * 0.74;
+    col = mix(col, vec3(0.032, 0.016, 0.03), dustMask * 0.82);
+
+    col += nebula(dir, normalize(vec3(0.34, -0.22, -1.0)), vec3(0.220, 0.788, 0.847), vec3(0.894, 0.416, 0.659)) * 0.72;
+    col += nebula(dir, normalize(vec3(-0.78, 0.62, 0.58)), vec3(0.490, 0.361, 1.0), vec3(0.408, 0.722, 1.0)) * 0.48;
+    col += nebula(dir, normalize(vec3(0.84, 0.14, 0.7)), vec3(1.0, 0.678, 0.400), vec3(0.851, 0.345, 0.549)) * 0.48;
 
     float bandBoost = exp(-lat * lat * 36.0);
     float stars = pinpricks(dir, 72.0, 0.58, 0.15, bandBoost * 1.8);
