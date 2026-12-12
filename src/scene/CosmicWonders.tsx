@@ -4,11 +4,13 @@ import * as THREE from 'three'
 import { createRng } from '../textures/canvasKit'
 import { galaxyMorph } from './galaxyState'
 
-/** 所有天体共用的主光，保证昼夜交界线方向一致 */
-const LIGHT_DIR = new THREE.Vector3(0.75, 0.45, 0.48).normalize()
-const PLANET_POSITION: [number, number, number] = [-9.2, 5.6, -27]
+/** 后方伴星保持原来的月牙方向 */
+const MOON_LIGHT_DIR = new THREE.Vector3(0.75, 0.45, 0.48).normalize()
+/** 左侧巨行星侧逆光：大半夜面，只留右侧一条月牙 */
+const PLANET_LIGHT_DIR = new THREE.Vector3(0.84, 0.34, -0.52).normalize()
+const PLANET_POSITION: [number, number, number] = [-13.5, 5.6, -40]
 const PLANET_POS = new THREE.Vector3(...PLANET_POSITION)
-const PLANET_RADIUS = 3.2
+const PLANET_RADIUS = 2.35
 const GALAXY_COUNT = 3200
 const Z_AXIS = new THREE.Vector3(0, 0, 1)
 
@@ -69,29 +71,30 @@ const PLANET_FRAG =
 
   void main() {
     vec3 n = normalize(vObj);
-    float turb = fbm(n * 3.2 + vec3(uTime * 0.035, 0.2, 0.0));
-    float lat = n.y + (turb - 0.5) * 0.28;
-    float band = sin(lat * 11.0 + turb * 2.4);
-    float band2 = sin(lat * 23.0 - turb * 3.1 + n.x * 1.4);
-    vec3 cream = vec3(0.93, 0.80, 0.56);
-    vec3 brown = vec3(0.48, 0.28, 0.14);
-    vec3 bluegray = vec3(0.52, 0.60, 0.68);
-    vec3 rose = vec3(0.78, 0.46, 0.36);
-    vec3 albedo = mix(brown, cream, smoothstep(-0.35, 0.55, band));
-    albedo = mix(albedo, bluegray, smoothstep(0.35, 0.9, band2) * 0.62);
-    albedo = mix(albedo, rose, smoothstep(0.55, 0.88, turb) * smoothstep(0.12, 0.55, abs(lat)) * 0.5);
+    float turb = fbm(n * 5.4 + vec3(uTime * 0.02, 0.4, 0.15));
+    float lat = n.y + (turb - 0.5) * 0.16;
+    float band = sin(lat * 18.0 + turb * 1.5);
+    float band2 = sin(lat * 34.0 - turb * 2.0 + n.x * 2.4);
+    vec3 silver = vec3(0.56, 0.68, 0.88);
+    vec3 champagne = vec3(0.88, 0.78, 0.62);
+    vec3 indigo = vec3(0.14, 0.20, 0.34);
+    vec3 rose = vec3(0.55, 0.38, 0.56);
+    vec3 albedo = mix(indigo, silver, smoothstep(-0.25, 0.7, band));
+    albedo = mix(albedo, champagne, smoothstep(0.28, 0.86, band2) * 0.5);
+    albedo = mix(albedo, rose, smoothstep(0.6, 0.9, turb) * 0.32);
 
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLight);
     float ndl = dot(N, L);
-    float day = smoothstep(-0.04, 0.2, ndl);
-    vec3 night = vec3(0.012, 0.022, 0.07);
+    float day = smoothstep(-0.06, 0.14, ndl) * pow(max(ndl, 0.0), 0.72);
+    vec3 night = vec3(0.008, 0.014, 0.05);
     vec3 color = mix(night, albedo, day);
 
     vec3 V = normalize(cameraPosition - vWorld);
     float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-    color += vec3(0.40, 0.58, 0.86) * fres * 0.42;
-    color += vec3(0.95, 0.74, 0.42) * fres * fres * day * 0.35;
+    float limb = smoothstep(-0.18, 0.25, ndl);
+    color += vec3(0.40, 0.62, 0.92) * fres * limb * 0.9;
+    color += vec3(0.95, 0.78, 0.48) * fres * fres * limb * 0.55;
     gl_FragColor = vec4(color, uFade);
   }
 `
@@ -139,7 +142,7 @@ const RING_FRAG = /* glsl */ `
 
   void main() {
     float r = length(vLocal);
-    float t = clamp((r - 4.4) / (8.6 - 4.4), 0.0, 1.0);
+    float t = clamp((r - 3.25) / (6.2 - 3.25), 0.0, 1.0);
     float ang = atan(vLocal.y, vLocal.x);
     float rings = 0.78 + 0.22 * sin(t * 150.0 + sin(ang * 3.0) * 0.35);
     float belts = 0.8 + 0.2 * sin(t * 28.0 + 0.7);
@@ -147,8 +150,8 @@ const RING_FRAG = /* glsl */ `
     float gap = smoothstep(0.012, 0.0, abs(t - 0.74) - 0.008);
     float mottling = 0.9 + 0.1 * sin(ang * 22.0 + t * 36.0);
     float ice = rings * belts * mottling * (1.0 - cassini) * (1.0 - gap * 0.85);
-    vec3 iceCol = mix(vec3(0.78, 0.86, 0.96), vec3(0.98, 0.96, 0.92), belts);
-    iceCol = mix(iceCol, vec3(0.70, 0.66, 0.58), smoothstep(0.75, 1.0, t));
+    vec3 iceCol = mix(vec3(0.62, 0.74, 0.94), vec3(0.93, 0.84, 0.68), belts);
+    iceCol = mix(iceCol, vec3(0.55, 0.62, 0.78), smoothstep(0.75, 1.0, t));
 
     vec3 L = normalize(uLight);
     float facing = abs(dot(normalize(vNormal), L));
@@ -160,7 +163,7 @@ const RING_FRAG = /* glsl */ `
 
     vec3 color = iceCol * ice * mix(0.4, 1.0, lit);
     color = mix(color, vec3(0.02, 0.03, 0.05), shadow);
-    float alpha = ice * (0.7 + 0.25 * lit) * uFade;
+    float alpha = ice * (0.24 + 0.34 * lit) * uFade;
     if (alpha < 0.012) discard;
     gl_FragColor = vec4(color, alpha);
   }
@@ -281,8 +284,8 @@ export function CosmicWonders() {
   const spin = useRef(0)
 
   const planetGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS, 64, 48), [])
-  const atmoGeo = useMemo(() => new THREE.SphereGeometry(3.45, 48, 32), [])
-  const ringGeo = useMemo(() => new THREE.RingGeometry(4.4, 8.6, 160, 6), [])
+  const atmoGeo = useMemo(() => new THREE.SphereGeometry(2.55, 48, 32), [])
+  const ringGeo = useMemo(() => new THREE.RingGeometry(3.25, 6.2, 160, 6), [])
   const moonGeo = useMemo(() => new THREE.SphereGeometry(2.4, 64, 48), [])
   const coreGeo = useMemo(() => new THREE.CircleGeometry(2.5, 48), [])
 
@@ -301,8 +304,8 @@ export function CosmicWonders() {
       const arm = i & 1
       const u = rng()
       const radius = u < 0.2 ? rng() * 0.55 : 0.32 + Math.pow(rng(), 0.62) * 3.7
-      const angle = radius * 5.1 + arm * Math.PI + (rng() - 0.5) * 0.28
-      const spread = (rng() - 0.5) * (0.08 + radius * 0.2)
+      const angle = Math.log(1 + radius * 1.65) * 2.35 + arm * Math.PI + (rng() - 0.5) * 0.42
+      const spread = (rng() - 0.5) * (0.16 + radius * 0.34)
       pos[i * 3] = Math.cos(angle) * radius + Math.cos(angle + Math.PI / 2) * spread
       pos[i * 3 + 1] = Math.sin(angle) * radius + Math.sin(angle + Math.PI / 2) * spread
       pos[i * 3 + 2] = (rng() - 0.5) * (0.04 + radius * 0.025)
@@ -321,18 +324,18 @@ export function CosmicWonders() {
     return geo
   }, [])
 
-  const planetUniforms = useMemo(() => ({ uLight: { value: LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
+  const planetUniforms = useMemo(() => ({ uLight: { value: PLANET_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
   const atmoUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
   const ringUniforms = useMemo(
     () => ({
-      uLight: { value: LIGHT_DIR },
+      uLight: { value: PLANET_LIGHT_DIR },
       uPlanetCenter: { value: PLANET_POS.clone() },
       uPlanetRadius: { value: PLANET_RADIUS },
       uFade: { value: 0 },
     }),
     [],
   )
-  const moonUniforms = useMemo(() => ({ uLight: { value: LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
+  const moonUniforms = useMemo(() => ({ uLight: { value: MOON_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
   const starUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
   const coreUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
 
@@ -340,7 +343,7 @@ export function CosmicWonders() {
     const group = galaxy.current
     if (!group) return
     group.lookAt(0, 1.6, 1.35)
-    group.rotateX(0.62)
+    group.rotateX(1.02)
     galaxyBase.current.copy(group.quaternion)
   }, [])
 
@@ -436,7 +439,7 @@ export function CosmicWonders() {
         </group>
       </group>
 
-      <group ref={galaxy} position={[19, 8.8, -46]} scale={1.55}>
+      <group ref={galaxy} position={[15.5, 6.8, -46]} scale={1.55}>
         <points dispose={null} geometry={galaxyGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
           <shaderMaterial
             ref={starMat}

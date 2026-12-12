@@ -84,7 +84,7 @@ const SHELL_FRAG = /* glsl */ `
 
   vec3 nebula(vec3 dir, vec3 axis, vec3 primary, vec3 secondary) {
     float ang = max(dot(dir, axis), 0.0);
-    float lobe = pow(ang, 16.0);
+    float lobe = pow(ang, 22.0);
     vec3 p = dir * 3.6 + axis * 1.8;
     float w = fbmLow(p);
     float fil = fbmLow(p * 1.85 + vec3(w, w * 1.35, w * 0.55) * 1.6);
@@ -102,7 +102,7 @@ const SHELL_FRAG = /* glsl */ `
     vec3 jitter = vec3(hash13(ip + 0.17), hash13(ip + 0.41), hash13(ip + 0.73)) - 0.5;
     float d = length(fract(grid) - 0.5 - jitter * 0.75);
     float tw = 0.78 + 0.22 * sin(uTime * (0.35 + h * 1.4) + h * 30.0);
-    return on * smoothstep(radius, 0.0, d) * tw * (0.45 + latBoost);
+    return on * smoothstep(radius, 0.0, d) * tw * (0.45 + latBoost) * 1.2;
   }
 
   void main() {
@@ -145,22 +145,26 @@ const SHELL_FRAG = /* glsl */ `
     lanes *= exp(-lat * lat * 16.0) * smoothstep(0.0, 0.22, disk);
     float dustMask = smoothstep(0.06, 0.82, lanes);
     glow *= 1.0 - dustMask * 0.88;
+    glow = pow(max(glow, 0.0), 1.45);
 
-    vec3 nightA = vec3(0.0078, 0.0157, 0.0392);
-    vec3 nightB = vec3(0.0235, 0.0431, 0.0941);
+    vec3 nightA = vec3(0.00784, 0.01569, 0.05098);
+    vec3 nightB = vec3(0.01961, 0.03922, 0.10980);
     vec3 night = mix(nightA, nightB, smoothstep(-0.25, 0.8, dir.y));
     vec3 amber = vec3(0.97, 0.68, 0.36);
     vec3 roseGold = vec3(0.90, 0.50, 0.46);
-    vec3 silver = vec3(0.74, 0.82, 0.95);
-    vec3 violet = vec3(0.42, 0.36, 0.58);
+    vec3 indigo = vec3(0.10, 0.24, 0.65);
+    vec3 cyan = vec3(0.24, 0.72, 0.88);
+    vec3 violet = vec3(0.48, 0.28, 0.86);
+    float heart = pow(max(core, 0.0), 2.4);
 
-    vec3 bandCol = mix(violet, silver, smoothstep(0.02, 0.3, glow));
-    bandCol = mix(bandCol, amber, clamp(core * 1.25, 0.0, 1.0));
-    bandCol = mix(bandCol, roseGold, clamp(pow(core, 2.5) * 0.8, 0.0, 0.42));
-    vec3 col = night + bandCol * glow * 0.74;
+    vec3 bandCol = mix(indigo, cyan, smoothstep(0.04, 0.42, glow));
+    bandCol = mix(bandCol, violet, smoothstep(0.22, 0.78, glow));
+    bandCol = mix(bandCol, amber, clamp(heart, 0.0, 0.8));
+    bandCol = mix(bandCol, roseGold, clamp(heart * 0.7, 0.0, 0.4));
+    vec3 col = night + bandCol * glow * 0.38;
     col = mix(col, vec3(0.032, 0.016, 0.03), dustMask * 0.82);
 
-    col += nebula(dir, normalize(vec3(0.34, -0.22, -1.0)), vec3(0.220, 0.788, 0.847), vec3(0.894, 0.416, 0.659)) * 0.72;
+    col += nebula(dir, normalize(vec3(0.34, -0.22, -1.0)), vec3(0.220, 0.788, 0.847), vec3(0.894, 0.416, 0.659)) * 0.42;
     col += nebula(dir, normalize(vec3(-0.78, 0.62, 0.58)), vec3(0.490, 0.361, 1.0), vec3(0.408, 0.722, 1.0)) * 0.48;
     col += nebula(dir, normalize(vec3(0.84, 0.14, 0.7)), vec3(1.0, 0.678, 0.400), vec3(0.851, 0.345, 0.549)) * 0.48;
 
@@ -193,7 +197,7 @@ const STAR_VERT = /* glsl */ `
     float dist = max(-mv.z, 1.0);
     gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (112.0 / dist), 1.15, 9.0 * uPixelRatio);
     vBright = aBright;
-    vAlpha = uFade * twinkle;
+    vAlpha = uFade * twinkle * 1.2;
     vColor = aColor;
     gl_Position = projectionMatrix * mv;
   }
