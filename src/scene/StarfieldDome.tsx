@@ -11,8 +11,8 @@ const EYE_Y = 1.6
  * 与 Galaxy.tsx 共用的银道面：银心指向正前方偏上，银带相对水平倾斜 38°。
  * 推门进入星河后，不转头就能看见斜贯视野的银心。
  */
-const GALACTIC_CENTER = new THREE.Vector3(0.22, 0.25, -1).normalize()
-const GALACTIC_TILT = (38 * Math.PI) / 180
+const GALACTIC_CENTER = new THREE.Vector3(0.08, 0.22, -1).normalize()
+const GALACTIC_TILT = (58 * Math.PI) / 180
 
 function galacticFrame() {
   const center = GALACTIC_CENTER.clone()
@@ -336,7 +336,7 @@ export function StarfieldDome() {
 
   return (
     <group ref={root} visible={false}>
-      <mesh position={[0, EYE_Y, 0]} frustumCulled={false} renderOrder={1} raycast={() => null}>
+      <mesh position={[0, EYE_Y, 0]} frustumCulled={false} renderOrder={0} raycast={() => null}>
         <sphereGeometry args={[140, 48, 32]} />
         <shaderMaterial
           ref={shellMat}
@@ -349,7 +349,7 @@ export function StarfieldDome() {
           fog={false}
         />
       </mesh>
-      <points geometry={geometry} frustumCulled={false} renderOrder={2} raycast={() => null}>
+      <points geometry={geometry} frustumCulled={false} renderOrder={0} raycast={() => null}>
         <shaderMaterial
           ref={starMat}
           vertexShader={STAR_VERT}

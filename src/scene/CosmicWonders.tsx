@@ -1,55 +1,61 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { createRng } from '../textures/canvasKit'
 import { galaxyMorph } from './galaxyState'
 
-/** 后方伴星保持原来的月牙方向 */
-const MOON_LIGHT_DIR = new THREE.Vector3(0.75, 0.45, 0.48).normalize()
-/** 左侧巨行星侧逆光：大半夜面，只留右侧一条月牙 */
-const PLANET_LIGHT_DIR = new THREE.Vector3(0.84, 0.34, -0.52).normalize()
-const AMBER_LIGHT_DIR = new THREE.Vector3(0.18, 0.36, 0.91).normalize()
-const VIOLET_LIGHT_DIR = new THREE.Vector3(-0.38, 0.42, 0.05).normalize()
-const PLAYER_CENTER = new THREE.Vector3(0, 1.6, 0)
-const _constWorldUp = new THREE.Vector3(0, 1, 0)
-const PLANET_POSITION: [number, number, number] = [-14, 6.2, -40]
-const PLANET_POS = new THREE.Vector3(...PLANET_POSITION)
-const PLANET_RADIUS = 2.35
-const Z_AXIS = new THREE.Vector3(0, 0, 1)
+const SUN_POS = new THREE.Vector3(40, 18, -94)
+const _light = new THREE.Vector3()
+const _orbit = new THREE.Vector3()
+const _moon = new THREE.Vector3()
+const _world = new THREE.Vector3()
+const _constUp = new THREE.Vector3(0, 1, 0)
+
+const SATURN_OFFSET = new THREE.Vector3(-26 - 40, 11 - 18, -56 - -94)
+const JUPITER_OFFSET = new THREE.Vector3(54 - 40, 10 - 18, -10 - -94)
+const MARS_OFFSET = new THREE.Vector3(26 - 40, 11 - 18, 54 - -94)
+const NEPTUNE_OFFSET = new THREE.Vector3(-44 - 40, 15 - 18, 36 - -94)
+
+const P0 = new THREE.Vector3(-7.5, 18.5, -76)
+const P1 = new THREE.Vector3(0.6, 19.2, -73.5)
+const P2 = new THREE.Vector3(8.5, 10.5, -76)
+const _bez = new THREE.Vector3()
+const _tan = new THREE.Vector3()
+const _side = new THREE.Vector3()
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
 
 const NOISE = /* glsl */ `
-  float hash13(vec3 p) {
+  float hash3(vec3 p) {
     p = fract(p * vec3(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
   }
-
   float vnoise(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(
-      mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), f.x),
-          mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-      mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), f.x),
-          mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+      mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+          mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+      mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+          mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
       f.z
     );
   }
-
   float fbm(vec3 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
       v += a * vnoise(p);
-      p = p * 2.03 + vec3(1.2, 4.7, 2.1);
+      p = p * 2.02 + vec3(1.7, 9.2, 2.8);
       a *= 0.5;
     }
     return v;
   }
 `
 
-const PLANET_VERT = /* glsl */ `
+const BODY_VERT = /* glsl */ `
   varying vec3 vObj;
   varying vec3 vNormal;
   varying vec3 vWorld;
@@ -62,187 +68,336 @@ const PLANET_VERT = /* glsl */ `
   }
 `
 
-const PLANET_FRAG =
+const ATMO_VERT = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vWorld;
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`
+
+const EARTH_FRAG =
   NOISE +
   /* glsl */ `
-  uniform vec3 uLight;
-  uniform float uFade;
+  uniform vec3 uLightDir;
   uniform float uTime;
+  uniform float uFade;
   varying vec3 vObj;
   varying vec3 vNormal;
   varying vec3 vWorld;
-
   void main() {
-    vec3 n = normalize(vObj);
-    float turb = fbm(n * 5.4 + vec3(uTime * 0.02, 0.4, 0.15));
-    float lat = n.y + (turb - 0.5) * 0.16;
-    float band = sin(lat * 18.0 + turb * 1.5);
-    float band2 = sin(lat * 34.0 - turb * 2.0 + n.x * 2.4);
-    vec3 silver = vec3(0.56, 0.68, 0.88);
-    vec3 champagne = vec3(0.88, 0.78, 0.62);
-    vec3 indigo = vec3(0.14, 0.20, 0.34);
-    vec3 rose = vec3(0.55, 0.38, 0.56);
-    vec3 albedo = mix(indigo, silver, smoothstep(-0.25, 0.7, band));
-    albedo = mix(albedo, champagne, smoothstep(0.28, 0.86, band2) * 0.5);
-    albedo = mix(albedo, rose, smoothstep(0.6, 0.9, turb) * 0.32);
-
+    vec3 p = normalize(vObj);
     vec3 N = normalize(vNormal);
-    vec3 L = normalize(uLight);
-    float ndl = dot(N, L);
-    float day = smoothstep(-0.06, 0.14, ndl) * pow(max(ndl, 0.0), 0.72);
-    vec3 night = vec3(0.008, 0.014, 0.05);
-    vec3 color = mix(night, albedo, day);
-
+    vec3 L = normalize(uLightDir);
     vec3 V = normalize(cameraPosition - vWorld);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-    float limb = smoothstep(-0.18, 0.25, ndl);
-    color += vec3(0.40, 0.62, 0.92) * fres * limb * 0.9;
-    color += vec3(0.95, 0.78, 0.48) * fres * fres * limb * 0.55;
+    float ndl = dot(N, L);
+    float h = fbm(p * 2.35 + vec3(1.2, -0.5, 0.8));
+    float land = smoothstep(0.49, 0.55, h);
+    float ice = smoothstep(0.77, 0.86, abs(p.y) + 0.06 * fbm(p * 5.0));
+    vec3 ocean = mix(vec3(0.03, 0.11, 0.28), vec3(0.07, 0.29, 0.54), smoothstep(0.32, 0.49, h));
+    vec3 landCol = mix(vec3(0.11, 0.25, 0.17), vec3(0.46, 0.38, 0.25), smoothstep(0.54, 0.72, fbm(p * 4.5)));
+    vec3 albedo = mix(ocean, landCol, land);
+    albedo = mix(albedo, vec3(0.88, 0.93, 0.98), ice);
+    float cloud = smoothstep(0.47, 0.75, fbm(p * 3.6 + vec3(uTime * 0.007, 0.0, -uTime * 0.003)));
+    albedo = mix(albedo, vec3(0.95, 0.97, 1.0), cloud * 0.82);
+    float twilight = exp(-pow((ndl + 0.03) * 7.5, 2.0));
+    vec3 dayColor = albedo + vec3(0.88, 0.38, 0.16) * twilight * 0.30;
+    float spec = pow(max(dot(reflect(-L, N), V), 0.0), 28.0) * (1.0 - land) * 0.35;
+    float nightMask = smoothstep(0.04, -0.22, ndl);
+    float cityCluster = smoothstep(0.62, 0.82, fbm(p * 14.0));
+    float citySpark = smoothstep(0.66, 0.92, hash3(floor(p * 110.0)));
+    vec3 cityLight = vec3(1.0, 0.78, 0.40) * land * (1.0 - ice) * (1.0 - cloud * 0.7) * nightMask * cityCluster * citySpark * 1.4;
+    vec3 color = dayColor * max(ndl, 0.0) + dayColor * vec3(0.02, 0.04, 0.08) + cityLight + vec3(1.0, 0.97, 0.9) * spec * max(ndl, 0.0);
     gl_FragColor = vec4(color, uFade);
   }
 `
 
-const ATMO_VERT = /* glsl */ `
+const EARTH_ATMO_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform float uFade;
   varying vec3 vNormal;
+  varying vec3 vWorld;
   void main() {
-    vNormal = normalize(normalMatrix * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(cameraPosition - vWorld);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+    float sunSide = smoothstep(-0.32, 0.48, dot(N, normalize(uLightDir)));
+    vec3 col = mix(vec3(0.14, 0.52, 1.0), vec3(0.72, 0.94, 1.0), fresnel) * fresnel * sunSide * 1.25;
+    gl_FragColor = vec4(col, uFade);
   }
 `
 
-const ATMO_FRAG = /* glsl */ `
+const SUN_FRAG =
+  NOISE +
+  /* glsl */ `
+  uniform float uTime;
   uniform float uFade;
+  varying vec3 vObj;
   varying vec3 vNormal;
+  varying vec3 vWorld;
   void main() {
-    float rim = pow(0.68 - dot(normalize(vNormal), vec3(0.0, 0.0, 1.0)), 3.4);
-    rim = clamp(rim, 0.0, 1.0);
-    vec3 col = vec3(0.45, 0.66, 0.95) * rim + vec3(0.95, 0.78, 0.46) * rim * rim * 0.55;
-    gl_FragColor = vec4(col, rim * uFade * 0.7);
+    vec3 p = normalize(vObj);
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(cameraPosition - vWorld);
+    float n1 = fbm(p * 4.8 + vec3(0.0, uTime * 0.05, 0.0));
+    float n2 = fbm(p * 9.0 + vec3(uTime * 0.02, 0.4, 0.0));
+    float gran = 0.78 + 0.22 * n1 + 0.1 * n2;
+    float limb = pow(max(dot(N, V), 0.0), 0.45);
+    float edge = 1.0 - limb;
+    vec3 col = mix(vec3(1.0, 0.99, 0.94), vec3(1.0, 0.72, 0.30), smoothstep(0.15, 0.72, edge));
+    col = mix(col, vec3(0.96, 0.40, 0.12), smoothstep(0.62, 1.0, edge));
+    gl_FragColor = vec4(col * gran * (0.55 + 0.45 * limb), uFade);
+  }
+`
+
+const CORONA_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uFade;
+  varying vec2 vUv;
+  void main() {
+    vec2 uv = vUv - 0.5;
+    float r = length(uv) * 2.0;
+    float corona = exp(-r * 3.8) * 0.9 + exp(-r * 1.65) * 0.26;
+    float stream = 0.07 * pow(0.5 + 0.5 * sin(atan(uv.y, uv.x) * 6.0 + uTime * 0.14), 2.0) * exp(-r * 2.4);
+    float a = (corona + stream) * smoothstep(1.0, 0.52, r) * uFade;
+    if (a < 0.004) discard;
+    vec3 col = mix(vec3(1.0, 0.86, 0.55), vec3(1.0, 0.62, 0.25), r);
+    gl_FragColor = vec4(col, a);
   }
 `
 
 const RING_VERT = /* glsl */ `
   varying vec3 vWorld;
-  varying vec3 vNormal;
   varying vec2 vLocal;
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
     vWorld = world.xyz;
-    vNormal = normalize(mat3(modelMatrix) * normal);
     vLocal = position.xy;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `
 
-const RING_FRAG = /* glsl */ `
-  uniform vec3 uLight;
-  uniform vec3 uPlanetCenter;
-  uniform float uPlanetRadius;
-  uniform float uFade;
-  uniform float uInnerRadius;
-  uniform float uOuterRadius;
-  uniform float uAlphaMin;
-  uniform float uAlphaMax;
-  uniform vec3 uTintA;
-  uniform vec3 uTintB;
-  varying vec3 vWorld;
-  varying vec3 vNormal;
-  varying vec2 vLocal;
-
-  void main() {
-    float r = length(vLocal);
-    float t = clamp((r - uInnerRadius) / (uOuterRadius - uInnerRadius), 0.0, 1.0);
-    float ang = atan(vLocal.y, vLocal.x);
-    float rings = 0.78 + 0.22 * sin(t * 150.0 + sin(ang * 3.0) * 0.35);
-    float belts = 0.8 + 0.2 * sin(t * 28.0 + 0.7);
-    float cassini = smoothstep(0.02, 0.0, abs(t - 0.46) - 0.014);
-    float gap = smoothstep(0.012, 0.0, abs(t - 0.74) - 0.008);
-    float mottling = 0.9 + 0.1 * sin(ang * 22.0 + t * 36.0);
-    float ice = rings * belts * mottling * (1.0 - cassini) * (1.0 - gap * 0.85);
-    vec3 iceCol = mix(uTintA, uTintB, belts);
-    iceCol = mix(iceCol, uTintA * 0.72, smoothstep(0.75, 1.0, t));
-
-    vec3 L = normalize(uLight);
-    float facing = abs(dot(normalize(vNormal), L));
-    float lit = 0.55 + 0.45 * smoothstep(0.0, 0.55, facing);
-    vec3 oc = vWorld - uPlanetCenter;
-    float tHit = -dot(oc, L);
-    float impact = length(oc + L * tHit);
-    float shadow = smoothstep(0.0, 0.5, tHit) * (1.0 - smoothstep(uPlanetRadius * 0.8, uPlanetRadius * 1.18, impact));
-
-    vec3 color = iceCol * ice * mix(0.4, 1.0, lit);
-    color = mix(color, vec3(0.02, 0.03, 0.05), shadow);
-    float alpha = ice * mix(uAlphaMin, uAlphaMax, lit) * uFade;
-    if (alpha < 0.012) discard;
-    gl_FragColor = vec4(color, alpha);
-  }
-`
-
-const MOON_VERT = PLANET_VERT
-
 const MOON_FRAG =
   NOISE +
   /* glsl */ `
-  uniform vec3 uLight;
+  uniform vec3 uLightDir;
   uniform float uFade;
-  uniform float uTime;
   varying vec3 vObj;
   varying vec3 vNormal;
-  varying vec3 vWorld;
-
+  float crater(vec3 p, float freq) {
+    vec3 g = p * freq;
+    vec3 cell = floor(g);
+    vec3 f = fract(g) - 0.5;
+    float h = hash3(cell);
+    float rad = 0.16 + 0.2 * h;
+    float dist = length(f);
+    float bowl = smoothstep(rad, rad * 0.35, dist) * step(dist, rad);
+    float rim = smoothstep(0.04, 0.0, abs(dist - rad)) * step(dist, rad * 1.35);
+    return rim * 0.55 - bowl * 0.4;
+  }
   void main() {
-    vec3 n = normalize(vObj);
-    float shore = fbm(n * 2.6);
-    float glacier = smoothstep(0.4, 0.72, shore);
-    vec3 deep = vec3(0.015, 0.11, 0.28);
-    vec3 ice = vec3(0.78, 0.93, 0.96);
-    vec3 albedo = mix(deep, ice, glacier);
-    float clouds = smoothstep(0.55, 0.78, fbm(n * 5.2 + vec3(0.0, uTime * 0.02, 0.4)));
-    albedo = mix(albedo, vec3(0.96, 0.98, 1.0), clouds * 0.8);
-
-    vec3 N = normalize(vNormal);
-    float ndl = dot(N, normalize(uLight));
-    float crescent = smoothstep(-0.03, 0.16, ndl);
-    vec3 color = mix(vec3(0.003, 0.008, 0.022), albedo, crescent);
-    vec3 V = normalize(cameraPosition - vWorld);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.4);
-    color += vec3(0.5, 0.82, 1.0) * fres * smoothstep(-0.2, 0.2, ndl) * 0.95;
+    vec3 p = normalize(vObj);
+    float maria = smoothstep(0.42, 0.62, fbm(p * 2.2));
+    vec3 albedo = mix(vec3(0.78, 0.77, 0.74), vec3(0.34, 0.36, 0.39), maria);
+    float c1 = crater(p, 5.5);
+    float c2 = crater(p, 14.0);
+    albedo *= 0.86 + 0.28 * (c1 + c2 * 0.65);
+    vec3 N = normalize(vNormal + p * (c1 * 0.35 + c2 * 0.2));
+    float lit = smoothstep(-0.03, 0.09, dot(N, normalize(uLightDir)));
+    vec3 color = mix(vec3(0.014, 0.024, 0.042), albedo, lit);
     gl_FragColor = vec4(color, uFade);
   }
 `
 
-const STAR_VERT = /* glsl */ `
-  attribute float aSize;
-  attribute vec3 aColor;
+const SATURN_FRAG =
+  NOISE +
+  /* glsl */ `
+  uniform vec3 uLightDir;
   uniform float uFade;
-  uniform float uPixelRatio;
-  varying vec3 vColor;
-  varying float vAlpha;
+  varying vec3 vObj;
+  varying vec3 vNormal;
   void main() {
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(-mv.z, 1.0);
-    gl_PointSize = clamp(aSize * uPixelRatio * (58.0 / dist), 1.05, 6.5 * uPixelRatio);
-    vColor = aColor;
-    vAlpha = uFade;
-    gl_Position = projectionMatrix * mv;
+    vec3 p = normalize(vObj);
+    float y = p.y + 0.038 * fbm(p * 4.2);
+    float bands = sin(y * 18.0);
+    float bands2 = sin(y * 34.0 + fbm(p * 3.0));
+    vec3 cream = vec3(0.92, 0.85, 0.70);
+    vec3 ochre = vec3(0.78, 0.67, 0.50);
+    vec3 gray = vec3(0.68, 0.73, 0.79);
+    vec3 albedo = mix(ochre, cream, smoothstep(-0.2, 0.55, bands));
+    albedo = mix(albedo, gray, smoothstep(0.35, 0.9, bands2) * 0.45);
+    albedo = mix(albedo, vec3(0.36, 0.43, 0.52), smoothstep(0.76, 0.92, abs(p.y)));
+    vec3 N = normalize(vNormal);
+    float ndl = dot(N, normalize(uLightDir));
+    vec3 color = albedo * max(ndl, 0.0) + albedo * vec3(0.03, 0.04, 0.06);
+    gl_FragColor = vec4(color, uFade);
   }
 `
 
-const STAR_FRAG = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
+const JUPITER_FRAG =
+  NOISE +
+  /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform float uFade;
+  varying vec3 vObj;
+  varying vec3 vNormal;
   void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
-    if (d > 1.0) discard;
-    float core = exp(-d * d * 16.0);
-    float a = core * vAlpha;
-    if (a < 0.02) discard;
-    gl_FragColor = vec4(vColor, a);
+    vec3 p = normalize(vObj);
+    float y = p.y + 0.065 * fbm(vec3(p.x * 3.2, p.y * 9.5, p.z * 3.2));
+    float b1 = sin(y * 22.0);
+    float b2 = sin(y * 41.0 + 1.2);
+    vec3 cream = vec3(0.93, 0.87, 0.77);
+    vec3 cinnamon = vec3(0.72, 0.44, 0.27);
+    vec3 ochre = vec3(0.84, 0.66, 0.44);
+    vec3 brown = vec3(0.42, 0.32, 0.26);
+    vec3 albedo = mix(cinnamon, cream, smoothstep(-0.3, 0.6, b1));
+    albedo = mix(albedo, ochre, smoothstep(0.2, 0.8, b2) * 0.55);
+    albedo = mix(albedo, brown, smoothstep(0.55, 0.85, fbm(p * 5.0)) * 0.35);
+    float lon = atan(p.z, p.x);
+    float lat = asin(clamp(p.y, -1.0, 1.0));
+    float d = length(vec2((lon - 0.6) * 2.2, (lat + 0.34) * 4.5));
+    float spot = smoothstep(0.32, 0.12, d);
+    float rim = smoothstep(0.32, 0.22, d) * smoothstep(0.08, 0.2, d);
+    albedo = mix(albedo, vec3(0.78, 0.28, 0.17), spot);
+    albedo = mix(albedo, vec3(0.95, 0.90, 0.82), rim);
+    vec3 N = normalize(vNormal);
+    float ndl = dot(N, normalize(uLightDir));
+    vec3 color = albedo * max(ndl, 0.0) + albedo * vec3(0.04, 0.03, 0.02);
+    gl_FragColor = vec4(color, uFade);
   }
 `
 
-const CORE_VERT = /* glsl */ `
+const MARS_FRAG =
+  NOISE +
+  /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform float uFade;
+  varying vec3 vObj;
+  varying vec3 vNormal;
+  void main() {
+    vec3 p = normalize(vObj);
+    float n = fbm(p * 3.2);
+    vec3 albedo = mix(vec3(0.76, 0.34, 0.18), vec3(0.30, 0.14, 0.09), smoothstep(0.42, 0.7, n));
+    albedo *= 0.85 + 0.2 * fbm(p * 8.0);
+    float cap = smoothstep(0.84 + 0.04 * fbm(p * 6.0), 0.93, abs(p.y));
+    albedo = mix(albedo, vec3(0.94, 0.92, 0.90), cap);
+    vec3 N = normalize(vNormal);
+    float ndl = dot(N, normalize(uLightDir));
+    vec3 color = albedo * max(ndl, 0.0) + albedo * vec3(0.04, 0.02, 0.015);
+    gl_FragColor = vec4(color, uFade);
+  }
+`
+
+const NEPTUNE_FRAG =
+  NOISE +
+  /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform float uFade;
+  varying vec3 vObj;
+  varying vec3 vNormal;
+  void main() {
+    vec3 p = normalize(vObj);
+    float y = p.y + 0.03 * fbm(p * 3.0);
+    float bands = sin(y * 16.0);
+    vec3 albedo = mix(vec3(0.09, 0.21, 0.60), vec3(0.18, 0.42, 0.84), smoothstep(-0.2, 0.6, bands));
+    float cirrus = smoothstep(0.74, 0.88, fbm(vec3(p.x * 2.5, p.y * 14.0, p.z * 2.5)));
+    albedo = mix(albedo, vec3(0.80, 0.92, 1.0), cirrus * 0.65);
+    vec3 N = normalize(vNormal);
+    float ndl = dot(N, normalize(uLightDir));
+    vec3 color = albedo * max(ndl, 0.0) + albedo * vec3(0.015, 0.03, 0.06);
+    gl_FragColor = vec4(color, uFade);
+  }
+`
+
+const ATMO_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uColor;
+  uniform float uPower;
+  uniform float uFade;
+  varying vec3 vNormal;
+  varying vec3 vWorld;
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(cameraPosition - vWorld);
+    float ndv = max(dot(N, V), 0.0);
+    float ndl = dot(N, normalize(uLightDir));
+    float fres = pow(1.0 - ndv, uPower);
+    float sunSide = smoothstep(-0.25, 0.5, ndl);
+    float a = fres * sunSide * uFade;
+    gl_FragColor = vec4(uColor, a);
+  }
+`
+
+const SATURN_RING_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uPlanetCenter;
+  uniform float uFade;
+  varying vec3 vWorld;
+  varying vec2 vLocal;
+  void main() {
+    float r = length(vLocal);
+    float rNorm = clamp((r - 7.2) / 7.0, 0.0, 1.0);
+    float grain = 0.78 + 0.16 * sin(rNorm * 145.0) + 0.08 * sin(rNorm * 320.0);
+    float alpha = 0.04;
+    vec3 col = vec3(0.72, 0.68, 0.58);
+    if (rNorm < 0.22) {
+      alpha = 0.25;
+      col = vec3(0.78, 0.72, 0.58);
+    } else if (rNorm < 0.62) {
+      alpha = 0.85;
+      col = vec3(0.96, 0.91, 0.78);
+    } else if (rNorm < 0.68) {
+      alpha = 0.04;
+      col = vec3(0.2, 0.18, 0.16);
+    } else if (rNorm < 0.96) {
+      alpha = 0.62;
+      col = vec3(0.82, 0.84, 0.86);
+      if (rNorm > 0.86 && rNorm < 0.88) alpha = 0.06;
+    }
+    alpha *= grain;
+    vec3 L = normalize(uLightDir);
+    vec3 oc = vWorld - uPlanetCenter;
+    float along = dot(oc, L);
+    float perp = length(oc - L * along);
+    float shadow = step(along, 0.0) * (1.0 - smoothstep(5.05, 5.28, perp));
+    col *= mix(1.0, 0.14, shadow);
+    gl_FragColor = vec4(col, alpha * uFade);
+  }
+`
+
+const NEPTUNE_RING_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uPlanetCenter;
+  uniform float uFade;
+  varying vec3 vWorld;
+  varying vec2 vLocal;
+  void main() {
+    vec3 L = normalize(uLightDir);
+    vec3 oc = vWorld - uPlanetCenter;
+    float along = dot(oc, L);
+    float perp = length(oc - L * along);
+    float shadow = step(along, 0.0) * (1.0 - smoothstep(4.85, 5.08, perp));
+    vec3 col = vec3(0.72, 0.78, 0.86) * mix(1.0, 0.14, shadow);
+    gl_FragColor = vec4(col, 0.18 * uFade);
+  }
+`
+
+const MOONLET_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uColor;
+  uniform float uFade;
+  varying vec3 vNormal;
+  void main() {
+    float ndl = dot(normalize(vNormal), normalize(uLightDir));
+    float day = smoothstep(-0.05, 0.18, ndl);
+    gl_FragColor = vec4(mix(uColor * 0.05, uColor, day), uFade);
+  }
+`
+
+const BILLBOARD_VERT = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
@@ -250,65 +405,67 @@ const CORE_VERT = /* glsl */ `
   }
 `
 
-const CORE_FRAG =
-  NOISE +
-  /* glsl */ `
+const BILLBOARD_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uTime;
+  uniform float uRate;
   uniform float uFade;
   varying vec2 vUv;
   void main() {
-    float r = length(vUv - 0.5) * 2.0;
-    float n = fbm(vec3(vUv * 4.5, 0.35));
-    float body = exp(-pow(max(r, 0.0), 1.45) * 2.1) * (0.4 + 0.7 * n);
-    float wisp = smoothstep(0.46, 0.78, n) * exp(-r * r * 0.9) * 0.55;
-    float a = (body + wisp) * uFade;
-    a *= smoothstep(1.0, 0.42, r);
-    if (a < 0.02) discard;
-    vec3 col = vec3(1.0, 0.91, 0.74) * body + vec3(0.66, 0.76, 1.0) * wisp;
+    vec2 uv = vUv - 0.5;
+    float d = length(uv) * 2.0;
+    if (d > 1.0) discard;
+    float core = exp(-d * d * 28.0);
+    float halo = exp(-d * d * 4.5) * 0.45;
+    float rayH = exp(-abs(uv.y) * 52.0) * exp(-abs(uv.x) * 6.5);
+    float rayV = exp(-abs(uv.x) * 52.0) * exp(-abs(uv.y) * 6.5);
+    float breath = 0.82 + 0.18 * sin(uTime * uRate);
+    float a = (core + halo + (rayH + rayV) * 0.5) * breath * uFade;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(uColor, min(a, 1.0));
+  }
+`
+
+const DUST_VERT = /* glsl */ `
+  attribute float aT;
+  attribute float aSize;
+  uniform float uTime;
+  uniform float uFade;
+  uniform float uPixelRatio;
+  varying float vT;
+  varying float vAlpha;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    float dist = max(-mv.z, 0.5);
+    gl_PointSize = clamp(aSize * uPixelRatio * (42.0 / dist), 1.0, 5.5 * uPixelRatio);
+    vT = aT;
+    float distToCenter = abs(aT - 0.5);
+    float pulsePos = 0.5 - fract(uTime * 0.14) * 0.5;
+    float wave = exp(-pow((distToCenter - pulsePos) * 14.0, 2.0));
+    float meetGlow = exp(-pow(distToCenter * 4.8, 2.0)) * (0.65 + 0.35 * sin(uTime * 1.4));
+    vAlpha = (0.38 + 0.45 * wave + 0.25 * meetGlow) * uFade;
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const DUST_FRAG = /* glsl */ `
+  varying float vT;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv) * 2.0;
+    if (d > 1.0) discard;
+    float a = exp(-d * d * 12.0) * vAlpha;
+    if (a < 0.01) discard;
+    vec3 cold = vec3(0.74, 0.88, 1.0);
+    vec3 mid = vec3(1.0, 0.90, 0.68);
+    vec3 warm = vec3(1.0, 0.94, 0.82);
+    vec3 col = vT < 0.5 ? mix(cold, mid, vT * 2.0) : mix(mid, warm, (vT - 0.5) * 2.0);
     gl_FragColor = vec4(col, a);
   }
 `
 
-const FLOOR_VERT = /* glsl */ `
-  varying vec2 vPos;
-  void main() {
-    vPos = position.xy;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`
-
-const FLOOR_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform float uFade;
-  varying vec2 vPos;
-
-  void main() {
-    float r = length(vPos);
-    float ang = atan(vPos.y, vPos.x);
-    float edge = 1.0 - smoothstep(7.4, 11.0, r);
-    float ringA = exp(-pow((r - 2.8) * 46.0, 2.0));
-    float ringB = exp(-pow((r - 5.4) * 52.0, 2.0));
-    float ringC = exp(-pow((r - 8.2) * 58.0, 2.0));
-    float marks = step(0.94, cos(ang * 36.0));
-    float ticks = marks * (ringA + ringB + ringC);
-    float spin = ang - uTime * 0.16;
-    float cursor = exp(-pow(atan(sin(spin), cos(spin)) * 3.2, 2.0));
-    float runner = cursor * ringB;
-    vec3 gold = vec3(1.0, 0.84, 0.63);
-    vec3 ice = vec3(0.62, 0.80, 1.0);
-    vec3 rings = gold * ringA + ice * ringB + gold * ringC;
-    rings += ice * ticks * 1.3 + gold * runner * 1.8;
-
-    float swirl = 0.62 + 0.38 * sin(r * 0.72 - uTime * 0.07 + ang * 2.4);
-    float dust = 0.35 + 0.2 * sin(vPos.x * 0.45 + uTime * 0.04) * sin(vPos.y * 0.38 - uTime * 0.035);
-    vec3 water = vec3(0.06, 0.11, 0.26) * dust * swirl;
-
-    float alpha = (ringA * 0.7 + ringB * 0.7 + ringC * 0.62 + ticks * 0.45 + runner * 0.8 + dust * 0.05) * edge * uFade;
-    if (alpha < 0.003) discard;
-    gl_FragColor = vec4(rings + water, alpha);
-  }
-`
-
-const BAND_VERT = /* glsl */ `
+const POINT_VERT = /* glsl */ `
   attribute float aSize;
   attribute vec3 aColor;
   uniform float uFade;
@@ -317,976 +474,523 @@ const BAND_VERT = /* glsl */ `
   varying float vAlpha;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(-mv.z, 0.4);
-    float nearFade = smoothstep(1.3, 2.8, dist);
-    gl_PointSize = clamp(aSize * uPixelRatio * (26.0 / dist), 1.0, 6.5 * uPixelRatio);
+    float dist = max(-mv.z, 0.5);
+    gl_PointSize = clamp(aSize * uPixelRatio * (36.0 / dist), 1.2, 6.0 * uPixelRatio);
     vColor = aColor;
-    vAlpha = uFade * nearFade;
+    vAlpha = uFade;
     gl_Position = projectionMatrix * mv;
   }
 `
 
-const BAND_FRAG = /* glsl */ `
+const POINT_FRAG = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
+    float d = length(gl_PointCoord - 0.5) * 2.0;
     if (d > 1.0) discard;
-    float core = exp(-d * d * 14.0);
-    float alpha = core * vAlpha;
-    if (alpha < 0.02) discard;
-    gl_FragColor = vec4(vColor, alpha);
+    float a = exp(-d * d * 14.0) * vAlpha;
+    if (a < 0.02) discard;
+    gl_FragColor = vec4(vColor, a);
   }
 `
 
-const BAND_COUNT = 2600
-const CLUSTER_COUNT = 720
+function orbitAboutSun(out: THREE.Vector3, offset: THREE.Vector3, angle: number) {
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  out.set(SUN_POS.x + offset.x * c + offset.z * s, SUN_POS.y + offset.y, SUN_POS.z - offset.x * s + offset.z * c)
+}
 
+function aimLight(target: THREE.Vector3, body: THREE.Vector3) {
+  _light.copy(SUN_POS).sub(body)
+  const len = _light.length()
+  if (len > 1e-5) _light.multiplyScalar(1 / len)
+  target.copy(_light)
+}
 
 function smoothstep(edge0: number, edge1: number, x: number) {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)))
   return t * t * (3 - 2 * t)
 }
 
-function disposeMaterial(material: THREE.Material | null) {
-  material?.dispose()
+function bezier(out: THREE.Vector3, t: number) {
+  const u = 1 - t
+  out.set(0, 0, 0).addScaledVector(P0, u * u).addScaledVector(P1, 2 * u * t).addScaledVector(P2, t * t)
 }
 
-const AMBER_FRAG =
-  NOISE +
-  /* glsl */ `
-  uniform vec3 uLight;
-  uniform float uFade;
-  uniform float uTime;
-  varying vec3 vObj;
-  varying vec3 vNormal;
-  varying vec3 vWorld;
-  void main() {
-    vec3 n = normalize(vObj);
-    float turb = fbm(n * 3.8 + vec3(uTime * 0.02, 0.4, 0.0));
-    float lat = n.y + (turb - 0.5) * 0.32;
-    float band1 = sin(lat * 15.0 + turb * 3.2);
-    float band2 = sin(lat * 29.0 - turb * 2.5 + n.z * 1.6);
-    vec3 amber = vec3(0.86, 0.56, 0.32);
-    vec3 roseClay = vec3(0.68, 0.32, 0.38);
-    vec3 creamGold = vec3(0.96, 0.84, 0.64);
-    vec3 deepNight = vec3(0.022, 0.012, 0.036);
-    vec3 albedo = mix(roseClay, amber, smoothstep(-0.4, 0.55, band1));
-    albedo = mix(albedo, creamGold, smoothstep(0.2, 0.85, band2) * 0.62);
-    vec3 N = normalize(vNormal);
-    float ndl = dot(N, normalize(uLight));
-    float day = smoothstep(-0.06, 0.14, ndl) * pow(max(ndl, 0.0), 0.72);
-    vec3 color = mix(deepNight, albedo, day);
-    vec3 V = normalize(cameraPosition - vWorld);
-    color += vec3(1.0, 0.72, 0.45) * pow(1.0 - max(dot(N, V), 0.0), 2.8) * smoothstep(-0.18, 0.25, ndl) * 0.95;
-    gl_FragColor = vec4(color, uFade);
-  }
-`
-
-const AMBER_ATMO_FRAG = /* glsl */ `
-  uniform float uFade;
-  varying vec3 vNormal;
-  void main() {
-    float rim = pow(0.68 - dot(normalize(vNormal), vec3(0.0, 0.0, 1.0)), 3.2);
-    rim = clamp(rim, 0.0, 1.0);
-    gl_FragColor = vec4(vec3(0.98, 0.66, 0.44) * rim, rim * uFade * 0.55);
-  }
-`
-
-const VIOLET_FRAG =
-  NOISE +
-  /* glsl */ `
-  uniform vec3 uLight;
-  uniform float uFade;
-  uniform float uTime;
-  varying vec3 vObj;
-  varying vec3 vNormal;
-  varying vec3 vWorld;
-  void main() {
-    vec3 n = normalize(vObj);
-    float turb = fbm(n * 4.4);
-    float cracks = fbm(n * 9.0 + turb * 1.4);
-    vec3 deepIndigo = vec3(0.16, 0.14, 0.34);
-    vec3 violet = vec3(0.56, 0.42, 0.78);
-    vec3 iceSilver = vec3(0.82, 0.86, 0.98);
-    vec3 night = vec3(0.014, 0.010, 0.038);
-    vec3 albedo = mix(deepIndigo, violet, smoothstep(0.35, 0.75, turb));
-    albedo = mix(albedo, iceSilver, smoothstep(0.48, 0.82, cracks) * 0.7);
-    vec3 N = normalize(vNormal);
-    float ndl = dot(N, normalize(uLight));
-    float day = smoothstep(-0.06, 0.14, ndl) * pow(max(ndl, 0.0), 0.72);
-    vec3 color = mix(night, albedo, day);
-    vec3 V = normalize(cameraPosition - vWorld);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8);
-    color += vec3(0.76, 0.62, 1.0) * fres * smoothstep(-0.18, 0.25, ndl) * 0.9;
-    gl_FragColor = vec4(color, uFade);
-  }
-`
-
-const VIOLET_ATMO_FRAG = /* glsl */ `
-  uniform float uFade;
-  varying vec3 vNormal;
-  void main() {
-    float rim = pow(0.68 - dot(normalize(vNormal), vec3(0.0, 0.0, 1.0)), 3.2);
-    rim = clamp(rim, 0.0, 1.0);
-    gl_FragColor = vec4(vec3(0.76, 0.62, 1.0) * rim, rim * uFade * 0.5);
-  }
-`
-
-const MINI_MOON_FRAG =
-  NOISE +
-  /* glsl */ `
-  uniform vec3 uLight;
-  uniform vec3 uColor;
-  uniform float uFade;
-  varying vec3 vObj;
-  varying vec3 vNormal;
-  varying vec3 vWorld;
-  void main() {
-    vec3 n = normalize(vObj);
-    float rock = fbm(n * 6.5);
-    vec3 albedo = mix(uColor * 0.42, uColor, smoothstep(0.35, 0.8, rock));
-    vec3 N = normalize(vNormal);
-    float ndl = dot(N, normalize(uLight));
-    float day = smoothstep(-0.05, 0.15, ndl) * pow(max(ndl, 0.0), 0.75);
-    vec3 color = mix(uColor * 0.06, albedo, day);
-    vec3 V = normalize(cameraPosition - vWorld);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    color += uColor * fres * smoothstep(-0.15, 0.3, ndl) * 0.28;
-    gl_FragColor = vec4(color, uFade);
-  }
-`
-
-const NEBULA_VERT = /* glsl */ `
-  attribute float aSize;
-  attribute vec3 aColor;
-  uniform float uFade;
-  uniform float uPixelRatio;
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(-mv.z, 0.5);
-    gl_PointSize = clamp(aSize * uPixelRatio * (110.0 / dist), 10.0, 58.0 * uPixelRatio);
-    vColor = aColor;
-    vAlpha = uFade;
-    gl_Position = projectionMatrix * mv;
-  }
-`
-
-const NEBULA_FRAG = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
-    if (d > 1.0) discard;
-    float alpha = exp(-d * d * 3.6) * 0.048 * vAlpha;
-    if (alpha < 0.002) discard;
-    gl_FragColor = vec4(vColor, alpha);
-  }
-`
-
-const BIRTH_VERT = /* glsl */ `
-  attribute float aSize;
-  attribute vec3 aColor;
-  uniform float uFade;
-  uniform float uPixelRatio;
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(-mv.z, 0.5);
-    gl_PointSize = clamp(aSize * uPixelRatio * (48.0 / dist), 1.4, 9.0 * uPixelRatio);
-    vColor = aColor;
-    vAlpha = uFade;
-    gl_Position = projectionMatrix * mv;
-  }
-`
-
-const BIRTH_FRAG = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
-    if (d > 1.0) discard;
-    float core = exp(-d * d * 20.0);
-    float rayH = exp(-abs(uv.y) * 46.0) * exp(-abs(uv.x) * 9.0);
-    float rayV = exp(-abs(uv.x) * 46.0) * exp(-abs(uv.y) * 9.0);
-    float alpha = (core + (rayH + rayV) * 0.35) * vAlpha;
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(vColor, min(alpha, 0.95));
-  }
-`
-
-const CONST_VERT = /* glsl */ `
-  attribute float aSize;
-  attribute vec3 aColor;
-  uniform float uFade;
-  uniform float uPixelRatio;
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(-mv.z, 0.5);
-    gl_PointSize = clamp(aSize * uPixelRatio * (78.0 / dist), 1.3, 8.5 * uPixelRatio);
-    vColor = aColor;
-    vAlpha = uFade;
-    gl_Position = projectionMatrix * mv;
-  }
-`
-
-const CONST_FRAG = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
-    if (d > 1.0) discard;
-    float core = exp(-d * d * 18.0);
-    float rayH = exp(-abs(uv.y) * 40.0) * exp(-abs(uv.x) * 8.0);
-    float rayV = exp(-abs(uv.x) * 40.0) * exp(-abs(uv.y) * 8.0);
-    float alpha = (core + (rayH + rayV) * 0.32) * vAlpha;
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(vColor, min(alpha, 0.92));
-  }
-`
-
-type GalaxyTone = 'warm' | 'ice'
-
-function buildSpiralGalaxyGeometry(count: number, seed: number, maxRadius: number, armTwist: number, tone: GalaxyTone = 'warm') {
-  const rng = createRng(seed)
-  const pos = new Float32Array(count * 3)
-  const color = new Float32Array(count * 3)
-  const size = new Float32Array(count)
-  const scratch = new THREE.Color()
-  const gold = new THREE.Color('#fff3d4')
-  const white = new THREE.Color('#fffaf2')
-  const ice = new THREE.Color('#c5d8ff')
-  const silver = new THREE.Color('#e4e9ff')
-  const violet = new THREE.Color('#c4b6ee')
-  const rose = new THREE.Color('#e7b7c6')
-  for (let i = 0; i < count; i++) {
-    const arm = i & 1
-    const u = rng()
-    const radius = u < 0.2 ? rng() * maxRadius * 0.1375 : maxRadius * 0.08 + Math.pow(rng(), 0.62) * maxRadius * 0.925
-    const angle = Math.log(1 + radius * 1.65) * armTwist + arm * Math.PI + (rng() - 0.5) * 0.42
-    const spread = (rng() - 0.5) * (0.16 + radius * 0.34) * (maxRadius / 4)
-    pos[i * 3] = Math.cos(angle) * radius + Math.cos(angle + Math.PI / 2) * spread
-    pos[i * 3 + 1] = Math.sin(angle) * radius + Math.sin(angle + Math.PI / 2) * spread
-    pos[i * 3 + 2] = (rng() - 0.5) * (0.04 + radius * 0.025) * (maxRadius / 4)
-    const coreRadius = maxRadius * 0.175
-    if (tone === 'ice') {
-      if (radius < coreRadius) scratch.copy(ice).lerp(silver, 1 - radius / coreRadius)
-      else scratch.copy(arm ? ice : violet).lerp(silver, 0.28)
-    } else if (radius < coreRadius) {
-      scratch.copy(gold).lerp(white, 1 - radius / Math.max(coreRadius, 0.001))
-    } else if (rng() < 0.07 && radius > maxRadius * 0.42) {
-      scratch.copy(rose)
-    } else {
-      scratch.copy(arm ? ice : violet).lerp(gold, Math.exp(-radius * 0.32) * 0.45)
-    }
-    color[i * 3] = scratch.r
-    color[i * 3 + 1] = scratch.g
-    color[i * 3 + 2] = scratch.b
-    size[i] = radius < coreRadius ? 2.8 + rng() * 1.6 : 1.45 + rng() * 1.5
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-  return geo
+function lightUniform() {
+  return { value: new THREE.Vector3(1, 0, 0) }
 }
 
-type ConstellationSpec = {
-  anchor: [number, number, number]
-  scale: number
-  color: string
-  nodes: [number, number, number][]
-  edges: [number, number][]
-}
-
-const CONSTELLATIONS: ConstellationSpec[] = [
-  {
-    anchor: [-4, 13.5, -28],
-    scale: 2.1,
-    color: '#f0d2a0',
-    nodes: [[-2.2, 0.7, 0.8], [-1.1, -0.6, -0.9], [0.0, 0.35, 0.4], [1.15, -0.55, -0.7], [2.25, 0.85, 1.1]],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4]],
-  },
-  {
-    anchor: [24, 13, 2],
-    scale: 2.3,
-    color: '#9ec4ff',
-    nodes: [[0, 1.8, 0.6], [0, 0.3, -0.5], [0, -1.7, 0.9], [-1.95, 0.65, -1.0], [1.95, 0.55, 0.8]],
-    edges: [[0, 1], [1, 2], [3, 1], [1, 4]],
-  },
-  {
-    anchor: [12, 11.5, 28],
-    scale: 2.0,
-    color: '#f0d2a0',
-    nodes: [[-2.8, 0.9, 0.7], [-1.7, 0.65, -0.6], [-0.7, 0.25, 0.5], [0.25, -0.25, -0.8], [0.55, -1.25, 0.6], [1.85, -1.15, -0.5], [1.65, -0.1, 0.9]],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]],
-  },
-  {
-    anchor: [-26, 7.5, -10],
-    scale: 2.2,
-    color: '#a8d0ff',
-    nodes: [[-1.1, 1.7, 0.8], [1.0, 1.5, -0.7], [-0.45, 0.05, 0.3], [0.0, 0.0, 0.0], [0.45, -0.05, -0.4], [-1.2, -1.6, -0.9], [1.15, -1.7, 0.7]],
-    edges: [[0, 2], [1, 4], [2, 3], [3, 4], [2, 5], [4, 6], [0, 1], [5, 6]],
-  },
-  {
-    anchor: [10, 26, 8],
-    scale: 1.9,
-    color: '#f5c6da',
-    nodes: [[0, 1.5, 0.6], [-0.55, 0.2, -0.5], [0.55, 0.05, 0.7], [-0.4, -1.1, 0.4], [0.65, -1.25, -0.8]],
-    edges: [[0, 1], [0, 2], [1, 2], [1, 3], [2, 4], [3, 4]],
-  },
-]
-
-function buildConstellation(spec: ConstellationSpec) {
-  const anchor = new THREE.Vector3(spec.anchor[0], spec.anchor[1], spec.anchor[2])
-  const forward = new THREE.Vector3().copy(PLAYER_CENTER).sub(anchor)
-  if (forward.lengthSq() < 1e-8) forward.set(0, 0, 1)
-  forward.normalize()
-  const right = new THREE.Vector3().crossVectors(_constWorldUp, forward)
-  if (right.lengthSq() < 1e-8) right.set(1, 0, 0)
-  right.normalize()
-  const up = new THREE.Vector3().crossVectors(forward, right).normalize()
-  const worlds = spec.nodes.map(([u, v, depth]) =>
-    new THREE.Vector3(
-      anchor.x + right.x * u * spec.scale + up.x * v * spec.scale + forward.x * depth * spec.scale,
-      anchor.y + right.y * u * spec.scale + up.y * v * spec.scale + forward.y * depth * spec.scale,
-      anchor.z + right.z * u * spec.scale + up.z * v * spec.scale + forward.z * depth * spec.scale,
-    ),
-  )
-  const linePos = new Float32Array(spec.edges.length * 6)
-  spec.edges.forEach(([a, b], index) => {
-    const pa = worlds[a]
-    const pb = worlds[b]
-    if (!pa || !pb) return
-    linePos[index * 6] = pa.x
-    linePos[index * 6 + 1] = pa.y
-    linePos[index * 6 + 2] = pa.z
-    linePos[index * 6 + 3] = pb.x
-    linePos[index * 6 + 4] = pb.y
-    linePos[index * 6 + 5] = pb.z
-  })
-  const line = new THREE.BufferGeometry()
-  line.setAttribute('position', new THREE.BufferAttribute(linePos, 3))
-  line.computeBoundingSphere()
-  return { line, worlds }
-}
-
-const MINI_MOONS = [
-  { center: [-14, 6.2, -40] as [number, number, number], radius: 0.28, orbitRadius: 7.2, tiltX: 0.22, speed: 0.11, phase: 0.8, color: '#dce6f7', light: PLANET_LIGHT_DIR },
-  { center: [-14, 6.2, -40] as [number, number, number], radius: 0.17, orbitRadius: 8.9, tiltX: -0.18, speed: -0.075, phase: 3.7, color: '#d8cbb8', light: PLANET_LIGHT_DIR },
-  { center: [1.5, 5.2, 34] as [number, number, number], radius: 0.32, orbitRadius: 4.6, tiltX: 0.28, speed: 0.13, phase: 1.4, color: '#c8e4ff', light: MOON_LIGHT_DIR },
-]
-
-
-/** 星河态远处的行星、旋涡星系与月牙伴星。居家态整组不绘制。 */
+/** 近地轨道上的太阳系、垂落的银河与牛郎织女鹊桥。居家态整组不绘制。 */
 export function CosmicWonders() {
   const root = useRef<THREE.Group>(null)
-  const planetMesh = useRef<THREE.Mesh>(null)
-  const ringMesh = useRef<THREE.Mesh>(null)
-  const galaxy = useRef<THREE.Group>(null)
-  const leftGalaxy = useRef<THREE.Group>(null)
-  const zenithGalaxy = useRef<THREE.Group>(null)
-  const leftBase = useRef(new THREE.Quaternion())
-  const zenithBase = useRef(new THREE.Quaternion())
-  const zenithAngle = useRef(0)
-  const miniMeshes = useRef<(THREE.Mesh | null)[]>([])
-  const amberMat = useRef<THREE.ShaderMaterial>(null)
-  const amberAtmoMat = useRef<THREE.ShaderMaterial>(null)
-  const violetMat = useRef<THREE.ShaderMaterial>(null)
-  const violetAtmoMat = useRef<THREE.ShaderMaterial>(null)
-  const violetRingMat = useRef<THREE.ShaderMaterial>(null)
-  const miniMats = useRef<(THREE.ShaderMaterial | null)[]>([])
-  const nebulaMat = useRef<THREE.ShaderMaterial>(null)
-  const birthMat = useRef<THREE.ShaderMaterial>(null)
-  const constMat = useRef<THREE.ShaderMaterial>(null)
-  const planetMat = useRef<THREE.ShaderMaterial>(null)
-  const atmoMat = useRef<THREE.ShaderMaterial>(null)
-  const ringMat = useRef<THREE.ShaderMaterial>(null)
+  const earthSpin = useRef<THREE.Group>(null)
+  const saturnRoot = useRef<THREE.Group>(null)
+  const saturnSpin = useRef<THREE.Group>(null)
+  const jupiterRoot = useRef<THREE.Group>(null)
+  const jupiterSpin = useRef<THREE.Group>(null)
+  const marsRoot = useRef<THREE.Group>(null)
+  const marsSpin = useRef<THREE.Group>(null)
+  const neptuneRoot = useRef<THREE.Group>(null)
+  const neptuneSpin = useRef<THREE.Group>(null)
+  const moonMesh = useRef<THREE.Mesh>(null)
+  const ioMesh = useRef<THREE.Mesh>(null)
+  const europaMesh = useRef<THREE.Mesh>(null)
+  const corona = useRef<THREE.Mesh>(null)
+  const vega = useRef<THREE.Mesh>(null)
+  const altair = useRef<THREE.Mesh>(null)
+  const walkMat = useRef<THREE.MeshBasicMaterial>(null)
+  const earthMat = useRef<THREE.ShaderMaterial>(null)
+  const earthAtmoMat = useRef<THREE.ShaderMaterial>(null)
+  const sunMat = useRef<THREE.ShaderMaterial>(null)
+  const coronaMat = useRef<THREE.ShaderMaterial>(null)
   const moonMat = useRef<THREE.ShaderMaterial>(null)
+  const saturnMat = useRef<THREE.ShaderMaterial>(null)
+  const saturnAtmoMat = useRef<THREE.ShaderMaterial>(null)
+  const saturnRingMat = useRef<THREE.ShaderMaterial>(null)
+  const jupiterMat = useRef<THREE.ShaderMaterial>(null)
+  const jupiterAtmoMat = useRef<THREE.ShaderMaterial>(null)
+  const marsMat = useRef<THREE.ShaderMaterial>(null)
+  const marsAtmoMat = useRef<THREE.ShaderMaterial>(null)
+  const neptuneMat = useRef<THREE.ShaderMaterial>(null)
+  const neptuneAtmoMat = useRef<THREE.ShaderMaterial>(null)
+  const neptuneRingMat = useRef<THREE.ShaderMaterial>(null)
+  const ioMat = useRef<THREE.ShaderMaterial>(null)
+  const europaMat = useRef<THREE.ShaderMaterial>(null)
+  const vegaMat = useRef<THREE.ShaderMaterial>(null)
+  const altairMat = useRef<THREE.ShaderMaterial>(null)
+  const bridgeMat = useRef<THREE.ShaderMaterial>(null)
   const starMat = useRef<THREE.ShaderMaterial>(null)
-  const coreMat = useRef<THREE.ShaderMaterial>(null)
-  const galaxyBase = useRef(new THREE.Quaternion())
-  const galaxySpin = useRef(new THREE.Quaternion())
-  const spin = useRef(0)
-  const floorMat = useRef<THREE.ShaderMaterial>(null)
-  const bandMat = useRef<THREE.ShaderMaterial>(null)
-  const clusterMat = useRef<THREE.ShaderMaterial>(null)
+  const lyraLine = useRef<THREE.LineSegments>(null)
+  const altairLine = useRef<THREE.LineSegments>(null)
+  const bridgeLine = useRef<THREE.Line>(null)
 
-  const planetGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS, 64, 48), [])
-  const atmoGeo = useMemo(() => new THREE.SphereGeometry(2.55, 48, 32), [])
-  const ringGeo = useMemo(() => new THREE.RingGeometry(3.25, 6.2, 160, 6), [])
+  const earthGeo = useMemo(() => new THREE.SphereGeometry(54, 96, 72), [])
+  const earthAtmoGeo = useMemo(() => new THREE.SphereGeometry(54.95, 96, 72), [])
+  const walkGeo = useMemo(() => new THREE.RingGeometry(4.48, 4.5, 128), [])
+  const sunGeo = useMemo(() => new THREE.SphereGeometry(4.4, 48, 36), [])
+  const coronaGeo = useMemo(() => new THREE.PlaneGeometry(38, 38), [])
   const moonGeo = useMemo(() => new THREE.SphereGeometry(2.4, 64, 48), [])
-  const frontGalaxyGeo = useMemo(() => buildSpiralGalaxyGeometry(3200, 44107, 4.0, 2.35, 'warm'), [])
-  const leftGalaxyGeo = useMemo(() => buildSpiralGalaxyGeometry(1200, 55221, 2.9, 2.35, 'ice'), [])
-  const zenithGalaxyGeo = useMemo(() => buildSpiralGalaxyGeometry(2600, 66331, 5.4, 2.35, 'warm'), [])
-  const frontCoreGeo = useMemo(() => new THREE.CircleGeometry(2.48, 48), [])
-  const leftCoreGeo = useMemo(() => new THREE.CircleGeometry(1.8, 40), [])
-  const zenithCoreGeo = useMemo(() => new THREE.CircleGeometry(3.35, 48), [])
+  const saturnGeo = useMemo(() => new THREE.SphereGeometry(5.2, 64, 48), [])
+  const saturnAtmoGeo = useMemo(() => new THREE.SphereGeometry(5.44, 64, 48), [])
+  const saturnRingGeo = useMemo(() => new THREE.RingGeometry(7.2, 14.2, 128, 1), [])
+  const jupiterGeo = useMemo(() => new THREE.SphereGeometry(9.5, 64, 48), [])
+  const jupiterAtmoGeo = useMemo(() => new THREE.SphereGeometry(9.84, 64, 48), [])
+  const ioGeo = useMemo(() => new THREE.SphereGeometry(0.42, 24, 18), [])
+  const europaGeo = useMemo(() => new THREE.SphereGeometry(0.32, 24, 18), [])
+  const marsGeo = useMemo(() => new THREE.SphereGeometry(3.8, 48, 36), [])
+  const marsAtmoGeo = useMemo(() => new THREE.SphereGeometry(3.96, 48, 36), [])
+  const neptuneGeo = useMemo(() => new THREE.SphereGeometry(5.0, 48, 36), [])
+  const neptuneAtmoGeo = useMemo(() => new THREE.SphereGeometry(5.24, 48, 36), [])
+  const neptuneRingGeo = useMemo(() => new THREE.RingGeometry(6.6, 7.6, 96, 1), [])
+  const vegaGeo = useMemo(() => new THREE.PlaneGeometry(5.2, 5.2), [])
+  const altairGeo = useMemo(() => new THREE.PlaneGeometry(4.8, 4.8), [])
 
-  const planetUniforms = useMemo(() => ({ uLight: { value: PLANET_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
-  const atmoUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
-  const ringUniforms = useMemo(
-    () => ({
-      uLight: { value: PLANET_LIGHT_DIR },
-      uPlanetCenter: { value: PLANET_POS.clone() },
-      uPlanetRadius: { value: PLANET_RADIUS },
-      uInnerRadius: { value: 3.25 },
-      uOuterRadius: { value: 6.2 },
-      uAlphaMin: { value: 0.24 },
-      uAlphaMax: { value: 0.58 },
-      uTintA: { value: new THREE.Color(0.62, 0.74, 0.94) },
-      uTintB: { value: new THREE.Color(0.93, 0.84, 0.68) },
-      uFade: { value: 0 },
-    }),
-    [],
-  )
-  const moonUniforms = useMemo(() => ({ uLight: { value: MOON_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
-  const amberUniforms = useMemo(() => ({ uLight: { value: AMBER_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
-  const amberAtmoUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
-  const violetUniforms = useMemo(() => ({ uLight: { value: VIOLET_LIGHT_DIR }, uFade: { value: 0 }, uTime: { value: 0 } }), [])
-  const violetAtmoUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
-  const violetRingUniforms = useMemo(
-    () => ({
-      uLight: { value: VIOLET_LIGHT_DIR },
-      uPlanetCenter: { value: new THREE.Vector3(-24, 11.5, 20) },
-      uPlanetRadius: { value: 1.35 },
-      uInnerRadius: { value: 1.85 },
-      uOuterRadius: { value: 2.95 },
-      uAlphaMin: { value: 0.22 },
-      uAlphaMax: { value: 0.48 },
-      uTintA: { value: new THREE.Color('#c8b8ff') },
-      uTintB: { value: new THREE.Color('#eef2ff') },
-      uFade: { value: 0 },
-    }),
-    [],
-  )
-  const miniUniforms = useMemo(
-    () =>
-      MINI_MOONS.map((moon) => ({
-        uLight: { value: moon.light },
-        uColor: { value: new THREE.Color(moon.color) },
-        uFade: { value: 0 },
-      })),
-    [],
-  )
-  const nebulaUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
-  const birthUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
-  const constUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
-  const starUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
-  const coreUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
-
-  const floorGeo = useMemo(() => new THREE.CircleGeometry(11, 96), [])
-  const bandGeo = useMemo(() => {
-    const rng = createRng(33017)
-    const pos = new Float32Array(BAND_COUNT * 3)
-    const color = new Float32Array(BAND_COUNT * 3)
-    const size = new Float32Array(BAND_COUNT)
-    const gold = new THREE.Color('#ffe0b0')
-    const ice = new THREE.Color('#b7d4ff')
-    const scratch = new THREE.Color()
-    for (let i = 0; i < BAND_COUNT; i++) {
-      const radius = 7.4 + Math.pow(rng(), 0.72) * 8.2
-      const theta = rng() * Math.PI * 2
-      const band = rng() < 0.68
-      const y = band ? 1.6 + (rng() - 0.5) * 5.2 : 1.6 + (rng() - 0.5) * 14
-      pos[i * 3] = Math.cos(theta) * radius
-      pos[i * 3 + 1] = y
-      pos[i * 3 + 2] = Math.sin(theta) * radius
-      scratch.copy(rng() < 0.55 ? ice : gold)
-      const dim = 0.7 + rng() * 0.4
-      color[i * 3] = scratch.r * dim
-      color[i * 3 + 1] = scratch.g * dim
-      color[i * 3 + 2] = scratch.b * dim
-      size[i] = 1.5 + rng() * 2.1
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-    return geo
-  }, [])
-  const clusterGeo = useMemo(() => {
-    const rng = createRng(77401)
-    const pos = new Float32Array(CLUSTER_COUNT * 3)
-    const color = new Float32Array(CLUSTER_COUNT * 3)
-    const size = new Float32Array(CLUSTER_COUNT)
-    const ice = new THREE.Color('#d5e6ff')
-    const scratch = new THREE.Color()
-    const center = new THREE.Vector3(16, 6.2, 22)
-    for (let i = 0; i < CLUSTER_COUNT; i++) {
-      const radius = Math.pow(rng(), 0.55) * 3.4
-      const theta = rng() * Math.PI * 2
-      const phi = Math.acos(2 * rng() - 1)
-      pos[i * 3] = center.x + Math.sin(phi) * Math.cos(theta) * radius
-      pos[i * 3 + 1] = center.y + Math.cos(phi) * radius
-      pos[i * 3 + 2] = center.z + Math.sin(phi) * Math.sin(theta) * radius
-      scratch.copy(ice)
-      color[i * 3] = scratch.r
-      color[i * 3 + 1] = scratch.g
-      color[i * 3 + 2] = scratch.b
-      size[i] = 1.3 + rng() * 1.6
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-    return geo
-  }, [])
-  const floorUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 } }), [])
-  const bandUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
-  const amberGeo = useMemo(() => new THREE.SphereGeometry(1.9, 64, 48), [])
-  const amberAtmoGeo = useMemo(() => new THREE.SphereGeometry(2.06, 48, 32), [])
-  const violetGeo = useMemo(() => new THREE.SphereGeometry(1.35, 64, 48), [])
-  const violetAtmoGeo = useMemo(() => new THREE.SphereGeometry(1.47, 48, 32), [])
-  const violetRingGeo = useMemo(() => new THREE.RingGeometry(1.85, 2.95, 128, 4), [])
-  const miniGeo = useMemo(() => new THREE.SphereGeometry(1, 24, 18), [])
-  const nebulaGeo = useMemo(() => {
-    const rng = createRng(88011)
-    const count = 1800
-    const pos = new Float32Array(count * 3)
-    const color = new Float32Array(count * 3)
-    const size = new Float32Array(count)
-    const kernels = [
-      [0, 0, 0],
-      [2.4, 1.2, -1.6],
-      [-2.1, -0.9, 1.8],
+  const companionGeo = useMemo(() => {
+    const lyra = [
+      [-5.7, 17.0, -75.6],
+      [-4.4, 16.1, -75.4],
+      [-5.0, 14.4, -75.5],
+      [-6.3, 15.3, -75.7],
     ]
-    const teal = new THREE.Color('#2cc4d8')
-    const violet = new THREE.Color('#7b4ce6')
-    const rose = new THREE.Color('#f29cb8')
-    const scratch = new THREE.Color()
-    const center = new THREE.Vector3(20, 6.5, -8)
-    for (let i = 0; i < count; i++) {
-      const kernel = kernels[i % 3] ?? kernels[0]
-      const gx = (rng() + rng() + rng() - 1.5) / 1.5
-      const gy = (rng() + rng() + rng() - 1.5) / 1.5
-      const gz = (rng() + rng() + rng() - 1.5) / 1.5
-      const len = Math.hypot(gx, gy, gz) || 1
-      const radius = Math.min(5.8, len * 3.4)
-      const x = (kernel[0] ?? 0) + (gx / len) * radius
-      const y = (kernel[1] ?? 0) + (gy / len) * radius
-      const z = (kernel[2] ?? 0) + (gz / len) * radius
-      pos[i * 3] = center.x + x
-      pos[i * 3 + 1] = center.y + y
-      pos[i * 3 + 2] = center.z + z
-      const dist = Math.hypot(x, y, z) / 5.8
-      scratch.copy(teal).lerp(violet, Math.min(1, dist))
-      if (dist < 0.35) scratch.lerp(rose, 0.55)
-      color[i * 3] = scratch.r
-      color[i * 3 + 1] = scratch.g
-      color[i * 3 + 2] = scratch.b
-      size[i] = 1.1 + rng() * 1.4
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-    return geo
-  }, [])
-  const birthGeo = useMemo(() => {
-    const rng = createRng(88099)
-    const count = 40
-    const pos = new Float32Array(count * 3)
-    const color = new Float32Array(count * 3)
-    const size = new Float32Array(count)
-    const blue = new THREE.Color('#cfe4ff')
-    const gold = new THREE.Color('#ffe6b8')
-    const scratch = new THREE.Color()
-    for (let i = 0; i < count; i++) {
-      const radius = Math.pow(rng(), 0.5) * 3.8
-      const theta = rng() * Math.PI * 2
-      const phi = Math.acos(2 * rng() - 1)
-      pos[i * 3] = 20 + Math.sin(phi) * Math.cos(theta) * radius
-      pos[i * 3 + 1] = 6.5 + Math.cos(phi) * radius
-      pos[i * 3 + 2] = -8 + Math.sin(phi) * Math.sin(theta) * radius
-      scratch.copy(rng() < 0.5 ? blue : gold)
-      color[i * 3] = scratch.r
-      color[i * 3 + 1] = scratch.g
-      color[i * 3 + 2] = scratch.b
-      size[i] = 1.8 + rng() * 1.2
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-    return geo
-  }, [])
-  const constellations = useMemo(() => {
-    const lines = CONSTELLATIONS.map((spec) => buildConstellation(spec))
-    const starCount = lines.reduce((sum, item) => sum + item.worlds.length, 0)
-    const pos = new Float32Array(starCount * 3)
-    const color = new Float32Array(starCount * 3)
-    const size = new Float32Array(starCount)
-    const scratch = new THREE.Color()
-    let cursor = 0
-    CONSTELLATIONS.forEach((spec, index) => {
-      scratch.set(spec.color)
-      for (const star of lines[index]?.worlds ?? []) {
-        pos[cursor * 3] = star.x
-        pos[cursor * 3 + 1] = star.y
-        pos[cursor * 3 + 2] = star.z
-        color[cursor * 3] = scratch.r
-        color[cursor * 3 + 1] = scratch.g
-        color[cursor * 3 + 2] = scratch.b
-        size[cursor] = 2.4
-        cursor += 1
-      }
+    const shoulders = [
+      [6.6, 11.8, -75.8],
+      [10.3, 9.1, -76.2],
+    ]
+    const pos = new Float32Array(6 * 3)
+    const color = new Float32Array(6 * 3)
+    const size = new Float32Array(6)
+    const cold = new THREE.Color('#cfe4ff')
+    const warm = new THREE.Color('#fff1d4')
+    lyra.forEach((p, i) => {
+      pos.set(p, i * 3)
+      color.set([cold.r, cold.g, cold.b], i * 3)
+      size[i] = 1.6
     })
-    const stars = new THREE.BufferGeometry()
-    stars.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    stars.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
-    stars.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
-    const materials = CONSTELLATIONS.map(
-      (spec) =>
-        new THREE.LineBasicMaterial({
-          color: spec.color,
-          transparent: true,
-          fog: false,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          opacity: 0,
-        }),
-    )
-    return { lines, stars, materials }
+    shoulders.forEach((p, i) => {
+      const n = i + 4
+      pos.set(p, n * 3)
+      color.set([warm.r, warm.g, warm.b], n * 3)
+      size[n] = 1.8
+    })
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+    return geo
   }, [])
 
-  useLayoutEffect(() => {
-    const orient = (group: THREE.Group | null, look: [number, number, number], tilt: number, store: { current: THREE.Quaternion }) => {
-      if (!group) return
-      group.lookAt(look[0], look[1], look[2])
-      group.rotateX(tilt)
-      store.current.copy(group.quaternion)
+  const lyraLineGeo = useMemo(() => {
+    const vega = [-7.5, 18.5, -76]
+    const stars = [
+      [-5.7, 17.0, -75.6],
+      [-4.4, 16.1, -75.4],
+      [-5.0, 14.4, -75.5],
+      [-6.3, 15.3, -75.7],
+    ]
+    const seq = [vega, stars[0], stars[1], stars[2], stars[3], stars[0]]
+    const pos = new Float32Array(5 * 6)
+    for (let i = 0; i < 5; i++) {
+      const a = seq[i] ?? vega
+      const b = seq[i + 1] ?? stars[0]
+      pos.set([...a, ...b], i * 6)
     }
-    orient(galaxy.current, [0, 1.6, 1.35], 1.02, galaxyBase)
-    orient(leftGalaxy.current, [0, 1.6, 0], 0.92, leftBase)
-    orient(zenithGalaxy.current, [0, 1.6, 0], 0.24, zenithBase)
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    return geo
   }, [])
+
+  const altairLineGeo = useMemo(() => {
+    const pos = new Float32Array([
+      6.6, 11.8, -75.8, 8.5, 10.5, -76,
+      8.5, 10.5, -76, 10.3, 9.1, -76.2,
+    ])
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    return geo
+  }, [])
+
+  const bridge = useMemo(() => {
+    const rng = createRng(77001)
+    const count = 480
+    const pos = new Float32Array(count * 3)
+    const ts = new Float32Array(count)
+    const size = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      const t = 0.02 + rng() * 0.96
+      bezier(_bez, t)
+      _a.copy(P1).sub(P0).multiplyScalar(2 * (1 - t))
+      _b.copy(P2).sub(P1).multiplyScalar(2 * t)
+      _tan.copy(_a).add(_b)
+      if (_tan.lengthSq() < 1e-8) _tan.set(0, 1, 0)
+      _tan.normalize()
+      _side.crossVectors(_tan, _constUp)
+      if (_side.lengthSq() < 1e-8) _side.set(1, 0, 0)
+      _side.normalize()
+      const width = 0.95 * Math.sin(Math.PI * t)
+      const thick = 0.35 * Math.sin(Math.PI * t)
+      const across = (rng() - 0.5) * 2 * width
+      const lift = (rng() - 0.5) * 2 * thick
+      pos[i * 3] = _bez.x + _side.x * across
+      pos[i * 3 + 1] = _bez.y + lift
+      pos[i * 3 + 2] = _bez.z + _side.z * across
+      ts[i] = t
+      size[i] = 0.9 + rng() * 0.7
+    }
+    const points = new THREE.BufferGeometry()
+    points.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    points.setAttribute('aT', new THREE.BufferAttribute(ts, 1))
+    points.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+    const linePos = new Float32Array(64 * 3)
+    for (let i = 0; i < 64; i++) {
+      bezier(_bez, i / 63)
+      linePos[i * 3] = _bez.x
+      linePos[i * 3 + 1] = _bez.y
+      linePos[i * 3 + 2] = _bez.z
+    }
+    const lineGeo = new THREE.BufferGeometry()
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3))
+    const lineMat = new THREE.LineBasicMaterial({
+      color: '#f7e4bc',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const line = new THREE.Line(lineGeo, lineMat)
+    return { points, lineGeo, line }
+  }, [])
+
+  const earthUniforms = useMemo(() => ({ uLightDir: lightUniform(), uTime: { value: 0 }, uFade: { value: 0 } }), [])
+  const earthAtmoUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const sunUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 } }), [])
+  const coronaUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 } }), [])
+  const moonUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const saturnUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const saturnAtmoUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#f0d2a4') }, uPower: { value: 3.6 }, uFade: { value: 0 } }), [])
+  const saturnRingUniforms = useMemo(() => ({ uLightDir: lightUniform(), uPlanetCenter: { value: new THREE.Vector3() }, uFade: { value: 0 } }), [])
+  const jupiterUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const jupiterAtmoUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#f2b56a') }, uPower: { value: 3.2 }, uFade: { value: 0 } }), [])
+  const marsUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const marsAtmoUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#eb8f61') }, uPower: { value: 3.1 }, uFade: { value: 0 } }), [])
+  const neptuneUniforms = useMemo(() => ({ uLightDir: lightUniform(), uFade: { value: 0 } }), [])
+  const neptuneAtmoUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#42a3ff') }, uPower: { value: 3.3 }, uFade: { value: 0 } }), [])
+  const neptuneRingUniforms = useMemo(() => ({ uLightDir: lightUniform(), uPlanetCenter: { value: new THREE.Vector3() }, uFade: { value: 0 } }), [])
+  const ioUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#e6cc7a') }, uFade: { value: 0 } }), [])
+  const europaUniforms = useMemo(() => ({ uLightDir: lightUniform(), uColor: { value: new THREE.Color('#d8e6f2') }, uFade: { value: 0 } }), [])
+  const vegaUniforms = useMemo(() => ({ uColor: { value: new THREE.Color(0.82, 0.92, 1) }, uTime: { value: 0 }, uRate: { value: 1.1 }, uFade: { value: 0 } }), [])
+  const altairUniforms = useMemo(() => ({ uColor: { value: new THREE.Color(1, 0.94, 0.82) }, uTime: { value: 0 }, uRate: { value: 0.95 }, uFade: { value: 0 } }), [])
+  const bridgeUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
+  const starUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
 
   useEffect(() => {
     const geos = [
-      planetGeo, atmoGeo, ringGeo, moonGeo, floorGeo, bandGeo, clusterGeo,
-      frontGalaxyGeo, leftGalaxyGeo, zenithGalaxyGeo, frontCoreGeo, leftCoreGeo, zenithCoreGeo,
-      amberGeo, amberAtmoGeo, violetGeo, violetAtmoGeo, violetRingGeo, miniGeo, nebulaGeo, birthGeo,
-      constellations.stars, ...constellations.lines.map((item) => item.line),
+      earthGeo, earthAtmoGeo, walkGeo, sunGeo, coronaGeo, moonGeo, saturnGeo, saturnAtmoGeo, saturnRingGeo,
+      jupiterGeo, jupiterAtmoGeo, ioGeo, europaGeo, marsGeo, marsAtmoGeo, neptuneGeo, neptuneAtmoGeo, neptuneRingGeo,
+      vegaGeo, altairGeo, companionGeo, lyraLineGeo, altairLineGeo, bridge.points, bridge.lineGeo,
     ]
     return () => {
       geos.forEach((geo) => geo.dispose())
-      disposeMaterial(planetMat.current)
-      disposeMaterial(atmoMat.current)
-      disposeMaterial(ringMat.current)
-      disposeMaterial(moonMat.current)
-      disposeMaterial(starMat.current)
-      disposeMaterial(coreMat.current)
-      disposeMaterial(floorMat.current)
-      disposeMaterial(bandMat.current)
-      disposeMaterial(clusterMat.current)
-      disposeMaterial(amberMat.current)
-      disposeMaterial(amberAtmoMat.current)
-      disposeMaterial(violetMat.current)
-      disposeMaterial(violetAtmoMat.current)
-      disposeMaterial(violetRingMat.current)
-      disposeMaterial(nebulaMat.current)
-      disposeMaterial(birthMat.current)
-      disposeMaterial(constMat.current)
-      miniMats.current.forEach((material) => disposeMaterial(material))
-      constellations.materials.forEach((material) => material.dispose())
+      ;[
+        earthMat, earthAtmoMat, sunMat, coronaMat, moonMat, saturnMat, saturnAtmoMat, saturnRingMat,
+        jupiterMat, jupiterAtmoMat, marsMat, marsAtmoMat, neptuneMat, neptuneAtmoMat, neptuneRingMat,
+        ioMat, europaMat, vegaMat, altairMat, bridgeMat, starMat,
+      ].forEach((mat) => mat.current?.dispose())
+      walkMat.current?.dispose()
+      const lyra = lyraLine.current?.material
+      const pole = altairLine.current?.material
+      const arc = bridgeLine.current?.material
+      if (lyra && !Array.isArray(lyra)) lyra.dispose()
+      if (pole && !Array.isArray(pole)) pole.dispose()
+      if (arc && !Array.isArray(arc)) arc.dispose()
+      const bridgeMatLine = bridge.line.material
+      if (!Array.isArray(bridgeMatLine)) bridgeMatLine.dispose()
     }
-  }, [planetGeo, atmoGeo, ringGeo, moonGeo, floorGeo, bandGeo, clusterGeo, frontGalaxyGeo, leftGalaxyGeo, zenithGalaxyGeo, frontCoreGeo, leftCoreGeo, zenithCoreGeo, amberGeo, amberAtmoGeo, violetGeo, violetAtmoGeo, violetRingGeo, miniGeo, nebulaGeo, birthGeo, constellations])
+  }, [
+    earthGeo, earthAtmoGeo, walkGeo, sunGeo, coronaGeo, moonGeo, saturnGeo, saturnAtmoGeo, saturnRingGeo,
+    jupiterGeo, jupiterAtmoGeo, ioGeo, europaGeo, marsGeo, marsAtmoGeo, neptuneGeo, neptuneAtmoGeo, neptuneRingGeo,
+    vegaGeo, altairGeo, companionGeo, lyraLineGeo, altairLineGeo, bridge,
+  ])
 
-  useFrame(({ clock, gl }, delta) => {
+  useFrame(({ clock, camera, gl }, delta) => {
     const fade = smoothstep(0.45, 0.95, galaxyMorph.value)
     const time = clock.getElapsedTime()
     const dt = Math.min(delta, 0.05)
-    if (planetMat.current) {
-      planetMat.current.uniforms.uFade.value = fade
-      planetMat.current.uniforms.uTime.value = time
+    const ratio = gl.getPixelRatio()
+    if (root.current) root.current.visible = fade > 0.002
+    const opaque = fade >= 0.995
+
+    const paint = (mat: THREE.ShaderMaterial | null, body: THREE.Vector3) => {
+      if (!mat) return
+      aimLight(mat.uniforms.uLightDir.value as THREE.Vector3, body)
+      mat.uniforms.uFade.value = fade
+      if (mat.uniforms.uTime) mat.uniforms.uTime.value = time
+      mat.transparent = !opaque
+      mat.depthWrite = true
     }
-    if (atmoMat.current) atmoMat.current.uniforms.uFade.value = fade
-    if (ringMat.current) ringMat.current.uniforms.uFade.value = fade
-    if (moonMat.current) {
-      moonMat.current.uniforms.uFade.value = fade
-      moonMat.current.uniforms.uTime.value = time
+
+    if (earthSpin.current) earthSpin.current.rotation.y += dt * 0.006
+    _orbit.set(0, -56, -8)
+    paint(earthMat.current, _orbit)
+    if (earthAtmoMat.current) {
+      aimLight(earthAtmoMat.current.uniforms.uLightDir.value as THREE.Vector3, _orbit)
+      earthAtmoMat.current.uniforms.uFade.value = fade
+    }
+    if (walkMat.current) walkMat.current.opacity = 0.14 * fade
+
+    if (sunMat.current) {
+      sunMat.current.uniforms.uTime.value = time
+      sunMat.current.uniforms.uFade.value = fade
+      sunMat.current.transparent = !opaque
+      sunMat.current.depthWrite = true
+    }
+    if (corona.current) corona.current.lookAt(camera.position)
+    if (coronaMat.current) {
+      coronaMat.current.uniforms.uTime.value = time
+      coronaMat.current.uniforms.uFade.value = fade
+    }
+
+    const moonAngle = -1.15 + time * 0.026
+    _moon.set(30 * Math.sin(moonAngle), 9.5 + 5.5 * Math.cos(moonAngle - 0.35), -30 * Math.cos(moonAngle))
+    if (moonMesh.current) {
+      moonMesh.current.position.copy(_moon)
+      moonMesh.current.rotation.y = moonAngle + Math.PI
+    }
+    paint(moonMat.current, _moon)
+
+    const stepPlanet = (
+      root: THREE.Group | null,
+      spin: THREE.Group | null,
+      offset: THREE.Vector3,
+      orbitSpeed: number,
+      spinSpeed: number,
+      body: THREE.ShaderMaterial | null,
+      atmo: THREE.ShaderMaterial | null,
+      ring: THREE.ShaderMaterial | null,
+    ) => {
+      orbitAboutSun(_orbit, offset, time * orbitSpeed)
+      if (root) root.position.copy(_orbit)
+      if (spin) spin.rotation.y += dt * spinSpeed
+      paint(body, _orbit)
+      if (atmo) {
+        aimLight(atmo.uniforms.uLightDir.value as THREE.Vector3, _orbit)
+        atmo.uniforms.uFade.value = fade
+      }
+      if (ring) {
+        aimLight(ring.uniforms.uLightDir.value as THREE.Vector3, _orbit)
+        ;(ring.uniforms.uPlanetCenter.value as THREE.Vector3).copy(_orbit)
+        ring.uniforms.uFade.value = fade
+      }
+    }
+    stepPlanet(saturnRoot.current, saturnSpin.current, SATURN_OFFSET, 0.0018, 0.026, saturnMat.current, saturnAtmoMat.current, saturnRingMat.current)
+    stepPlanet(jupiterRoot.current, jupiterSpin.current, JUPITER_OFFSET, 0.0014, 0.045, jupiterMat.current, jupiterAtmoMat.current, null)
+    stepPlanet(marsRoot.current, marsSpin.current, MARS_OFFSET, 0.0024, 0.020, marsMat.current, marsAtmoMat.current, null)
+    stepPlanet(neptuneRoot.current, neptuneSpin.current, NEPTUNE_OFFSET, 0.0012, 0.032, neptuneMat.current, neptuneAtmoMat.current, neptuneRingMat.current)
+
+    const placeMoon = (mesh: THREE.Mesh | null, mat: THREE.ShaderMaterial | null, radius: number, tilt: number, speed: number) => {
+      if (!mesh || !jupiterRoot.current) return
+      const angle = time * speed
+      const c = Math.cos(angle) * radius
+      const s = Math.sin(angle) * radius
+      mesh.position.set(c, s * Math.sin(tilt), s * Math.cos(tilt))
+      if (!mat) return
+      _world.set(jupiterRoot.current.position.x + mesh.position.x, jupiterRoot.current.position.y + mesh.position.y, jupiterRoot.current.position.z + mesh.position.z)
+      aimLight(mat.uniforms.uLightDir.value as THREE.Vector3, _world)
+      mat.uniforms.uFade.value = fade
+      mat.transparent = !opaque
+      mat.depthWrite = true
+    }
+    placeMoon(ioMesh.current, ioMat.current, 13.4, 0.08, 0.14)
+    placeMoon(europaMesh.current, europaMat.current, 16.8, -0.06, 0.09)
+
+    if (vega.current) vega.current.lookAt(camera.position)
+    if (altair.current) altair.current.lookAt(camera.position)
+    if (vegaMat.current) {
+      vegaMat.current.uniforms.uTime.value = time
+      vegaMat.current.uniforms.uFade.value = fade
+    }
+    if (altairMat.current) {
+      altairMat.current.uniforms.uTime.value = time
+      altairMat.current.uniforms.uFade.value = fade
+    }
+    if (bridgeMat.current) {
+      bridgeMat.current.uniforms.uTime.value = time
+      bridgeMat.current.uniforms.uFade.value = fade
+      bridgeMat.current.uniforms.uPixelRatio.value = ratio
     }
     if (starMat.current) {
       starMat.current.uniforms.uFade.value = fade
-      starMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
+      starMat.current.uniforms.uPixelRatio.value = ratio
     }
-    if (coreMat.current) coreMat.current.uniforms.uFade.value = fade
-    if (root.current) root.current.visible = fade > 0.002
-    if (floorMat.current) {
-      floorMat.current.uniforms.uFade.value = fade
-      floorMat.current.uniforms.uTime.value = time
-    }
-    if (bandMat.current) {
-      bandMat.current.uniforms.uFade.value = fade
-      bandMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
-    }
-    if (clusterMat.current && clusterMat.current !== bandMat.current) {
-      clusterMat.current.uniforms.uFade.value = fade
-      clusterMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
-    }
-    if (amberMat.current) {
-      amberMat.current.uniforms.uFade.value = fade
-      amberMat.current.uniforms.uTime.value = time
-    }
-    if (amberAtmoMat.current) amberAtmoMat.current.uniforms.uFade.value = fade
-    if (violetMat.current) {
-      violetMat.current.uniforms.uFade.value = fade
-      violetMat.current.uniforms.uTime.value = time
-    }
-    if (violetAtmoMat.current) violetAtmoMat.current.uniforms.uFade.value = fade
-    if (violetRingMat.current) violetRingMat.current.uniforms.uFade.value = fade
-    miniMats.current.forEach((material) => {
-      if (material) material.uniforms.uFade.value = fade
-    })
-    if (nebulaMat.current) {
-      nebulaMat.current.uniforms.uFade.value = fade
-      nebulaMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
-    }
-    if (birthMat.current) {
-      birthMat.current.uniforms.uFade.value = fade
-      birthMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
-    }
-    if (constMat.current) {
-      constMat.current.uniforms.uFade.value = fade
-      constMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
-    }
-    for (const material of constellations.materials) material.opacity = 0.22 * fade
-    if (planetMesh.current) planetMesh.current.rotation.y += dt * 0.05
-    if (ringMesh.current) ringMesh.current.rotation.z += dt * 0.04
-    const disk = galaxy.current
-    if (disk) {
-      spin.current += dt * 0.035
-      galaxySpin.current.setFromAxisAngle(Z_AXIS, spin.current)
-      disk.quaternion.copy(galaxyBase.current).multiply(galaxySpin.current)
-    }
-    const zenith = zenithGalaxy.current
-    if (zenith) {
-      zenithAngle.current += dt * 0.018
-      galaxySpin.current.setFromAxisAngle(Z_AXIS, zenithAngle.current)
-      zenith.quaternion.copy(zenithBase.current).multiply(galaxySpin.current)
-    }
-    for (let i = 0; i < MINI_MOONS.length; i++) {
-      const moon = MINI_MOONS[i]
-      const mesh = miniMeshes.current[i]
-      if (!moon || !mesh) continue
-      const angle = time * moon.speed + moon.phase
-      const c = Math.cos(angle) * moon.orbitRadius
-      const s = Math.sin(angle) * moon.orbitRadius
-      mesh.position.set(moon.center[0] + c, moon.center[1] - s * Math.sin(moon.tiltX), moon.center[2] + s * Math.cos(moon.tiltX))
-    }
+    const lyraMat = lyraLine.current?.material
+    const poleMat = altairLine.current?.material
+    const arcMat = bridgeLine.current?.material
+    if (lyraMat && !Array.isArray(lyraMat)) lyraMat.opacity = 0.3 * fade
+    if (poleMat && !Array.isArray(poleMat)) poleMat.opacity = 0.34 * fade
+    if (arcMat && !Array.isArray(arcMat)) arcMat.opacity = 0.18 * fade
   })
 
   return (
     <group ref={root} visible={false}>
-      <group position={PLANET_POSITION}>
-        <mesh ref={planetMesh} dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={planetGeo} attach="geometry" />
-          <shaderMaterial
-            ref={planetMat}
-            dispose={null}
-            vertexShader={PLANET_VERT}
-            fragmentShader={PLANET_FRAG}
-            uniforms={planetUniforms}
-            transparent
-            depthWrite
-            fog={false}
-          />
+      <group ref={earthSpin} position={[0, -56, -8]} rotation={[0, 0, 0.41]}>
+        <mesh dispose={null} renderOrder={2} raycast={() => null}>
+          <primitive object={earthGeo} attach="geometry" />
+          <shaderMaterial ref={earthMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={EARTH_FRAG} uniforms={earthUniforms} transparent depthTest depthWrite fog={false} />
         </mesh>
-        <mesh dispose={null} renderOrder={5} raycast={() => null}>
-          <primitive object={atmoGeo} attach="geometry" />
-          <shaderMaterial
-            ref={atmoMat}
-            dispose={null}
-            vertexShader={ATMO_VERT}
-            fragmentShader={ATMO_FRAG}
-            uniforms={atmoUniforms}
-            transparent
-            depthWrite={false}
-            side={THREE.BackSide}
-            blending={THREE.AdditiveBlending}
-            fog={false}
-          />
+        <mesh dispose={null} renderOrder={3} raycast={() => null}>
+          <primitive object={earthAtmoGeo} attach="geometry" />
+          <shaderMaterial ref={earthAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={EARTH_ATMO_FRAG} uniforms={earthAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
         </mesh>
-        <group rotation={[1.18, 0.42, 0.2]}>
-          <mesh ref={ringMesh} dispose={null} renderOrder={4} raycast={() => null}>
-            <primitive object={ringGeo} attach="geometry" />
-            <shaderMaterial
-              ref={ringMat}
-              dispose={null}
-              vertexShader={RING_VERT}
-              fragmentShader={RING_FRAG}
-              uniforms={ringUniforms}
-              transparent
-              depthWrite={false}
-              side={THREE.DoubleSide}
-              fog={false}
-            />
+      </group>
+      <mesh dispose={null} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.35, 0]} renderOrder={2} raycast={() => null}>
+        <primitive object={walkGeo} attach="geometry" />
+        <meshBasicMaterial ref={walkMat} color="#b4dcff" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} fog={false} />
+      </mesh>
+
+      <mesh position={SUN_POS} dispose={null} renderOrder={2} raycast={() => null}>
+        <primitive object={sunGeo} attach="geometry" />
+        <shaderMaterial ref={sunMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={SUN_FRAG} uniforms={sunUniforms} transparent depthTest depthWrite fog={false} />
+      </mesh>
+      <mesh ref={corona} position={SUN_POS} dispose={null} renderOrder={3} raycast={() => null}>
+        <primitive object={coronaGeo} attach="geometry" />
+        <shaderMaterial ref={coronaMat} dispose={null} vertexShader={BILLBOARD_VERT} fragmentShader={CORONA_FRAG} uniforms={coronaUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      </mesh>
+
+      <mesh ref={moonMesh} dispose={null} renderOrder={2} raycast={() => null}>
+        <primitive object={moonGeo} attach="geometry" />
+        <shaderMaterial ref={moonMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={MOON_FRAG} uniforms={moonUniforms} transparent depthTest depthWrite fog={false} />
+      </mesh>
+
+      <group ref={saturnRoot}>
+        <group ref={saturnSpin} rotation={[0.28, 0.15, -0.44]}>
+          <mesh dispose={null} renderOrder={2} raycast={() => null}>
+            <primitive object={saturnGeo} attach="geometry" />
+            <shaderMaterial ref={saturnMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={SATURN_FRAG} uniforms={saturnUniforms} transparent depthTest depthWrite fog={false} />
+          </mesh>
+          <mesh dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={saturnAtmoGeo} attach="geometry" />
+            <shaderMaterial ref={saturnAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={ATMO_FRAG} uniforms={saturnAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]} dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={saturnRingGeo} attach="geometry" />
+            <shaderMaterial ref={saturnRingMat} dispose={null} vertexShader={RING_VERT} fragmentShader={SATURN_RING_FRAG} uniforms={saturnRingUniforms} transparent depthWrite={false} side={THREE.DoubleSide} fog={false} />
           </mesh>
         </group>
       </group>
 
-      <group ref={galaxy} position={[13.2, 6.5, -46]}>
-        <points dispose={null} geometry={frontGalaxyGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-          <shaderMaterial ref={starMat} dispose={null} vertexShader={STAR_VERT} fragmentShader={STAR_FRAG} uniforms={starUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </points>
-        <mesh dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={frontCoreGeo} attach="geometry" />
-          <shaderMaterial ref={coreMat} dispose={null} vertexShader={CORE_VERT} fragmentShader={CORE_FRAG} uniforms={coreUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      <group ref={jupiterRoot}>
+        <group ref={jupiterSpin} rotation={[0.06, 0, 0.05]}>
+          <mesh dispose={null} renderOrder={2} raycast={() => null}>
+            <primitive object={jupiterGeo} attach="geometry" />
+            <shaderMaterial ref={jupiterMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={JUPITER_FRAG} uniforms={jupiterUniforms} transparent depthTest depthWrite fog={false} />
+          </mesh>
+          <mesh dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={jupiterAtmoGeo} attach="geometry" />
+            <shaderMaterial ref={jupiterAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={ATMO_FRAG} uniforms={jupiterAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
+          </mesh>
+        </group>
+        <mesh ref={ioMesh} dispose={null} renderOrder={2} raycast={() => null}>
+          <primitive object={ioGeo} attach="geometry" />
+          <shaderMaterial ref={ioMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={MOONLET_FRAG} uniforms={ioUniforms} transparent depthTest depthWrite fog={false} />
         </mesh>
-      </group>
-      <group ref={leftGalaxy} position={[-34, 5.5, 8]}>
-        <points dispose={null} geometry={leftGalaxyGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-          <shaderMaterial vertexShader={STAR_VERT} fragmentShader={STAR_FRAG} uniforms={starUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </points>
-        <mesh dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={leftCoreGeo} attach="geometry" />
-          <shaderMaterial vertexShader={CORE_VERT} fragmentShader={CORE_FRAG} uniforms={coreUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </mesh>
-      </group>
-      <group ref={zenithGalaxy} position={[-6, 30, -10]}>
-        <points dispose={null} geometry={zenithGalaxyGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-          <shaderMaterial vertexShader={STAR_VERT} fragmentShader={STAR_FRAG} uniforms={starUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </points>
-        <mesh dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={zenithCoreGeo} attach="geometry" />
-          <shaderMaterial vertexShader={CORE_VERT} fragmentShader={CORE_FRAG} uniforms={coreUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+        <mesh ref={europaMesh} dispose={null} renderOrder={2} raycast={() => null}>
+          <primitive object={europaGeo} attach="geometry" />
+          <shaderMaterial ref={europaMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={MOONLET_FRAG} uniforms={europaUniforms} transparent depthTest depthWrite fog={false} />
         </mesh>
       </group>
 
-      <group position={[25, 4.2, 8]}>
-        <mesh dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={amberGeo} attach="geometry" />
-          <shaderMaterial ref={amberMat} dispose={null} vertexShader={PLANET_VERT} fragmentShader={AMBER_FRAG} uniforms={amberUniforms} transparent depthWrite fog={false} />
-        </mesh>
-        <mesh dispose={null} renderOrder={5} raycast={() => null}>
-          <primitive object={amberAtmoGeo} attach="geometry" />
-          <shaderMaterial ref={amberAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={AMBER_ATMO_FRAG} uniforms={amberAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
-        </mesh>
+      <group ref={marsRoot}>
+        <group ref={marsSpin} rotation={[0.18, 0, 0.44]}>
+          <mesh dispose={null} renderOrder={2} raycast={() => null}>
+            <primitive object={marsGeo} attach="geometry" />
+            <shaderMaterial ref={marsMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={MARS_FRAG} uniforms={marsUniforms} transparent depthTest depthWrite fog={false} />
+          </mesh>
+          <mesh dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={marsAtmoGeo} attach="geometry" />
+            <shaderMaterial ref={marsAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={ATMO_FRAG} uniforms={marsAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
+          </mesh>
+        </group>
       </group>
 
-      <group position={[-24, 11.5, 20]}>
-        <mesh dispose={null} renderOrder={3} raycast={() => null}>
-          <primitive object={violetGeo} attach="geometry" />
-          <shaderMaterial ref={violetMat} dispose={null} vertexShader={PLANET_VERT} fragmentShader={VIOLET_FRAG} uniforms={violetUniforms} transparent depthWrite fog={false} />
-        </mesh>
-        <mesh dispose={null} renderOrder={5} raycast={() => null}>
-          <primitive object={violetAtmoGeo} attach="geometry" />
-          <shaderMaterial ref={violetAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={VIOLET_ATMO_FRAG} uniforms={violetAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
-        </mesh>
-        <mesh rotation={[1.18, 0.35, -0.42]} dispose={null} renderOrder={4} raycast={() => null}>
-          <primitive object={violetRingGeo} attach="geometry" />
-          <shaderMaterial ref={violetRingMat} dispose={null} vertexShader={RING_VERT} fragmentShader={RING_FRAG} uniforms={violetRingUniforms} transparent depthWrite={false} side={THREE.DoubleSide} fog={false} />
-        </mesh>
+      <group ref={neptuneRoot}>
+        <group ref={neptuneSpin} rotation={[0.22, 0, -0.49]}>
+          <mesh dispose={null} renderOrder={2} raycast={() => null}>
+            <primitive object={neptuneGeo} attach="geometry" />
+            <shaderMaterial ref={neptuneMat} dispose={null} vertexShader={BODY_VERT} fragmentShader={NEPTUNE_FRAG} uniforms={neptuneUniforms} transparent depthTest depthWrite fog={false} />
+          </mesh>
+          <mesh dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={neptuneAtmoGeo} attach="geometry" />
+            <shaderMaterial ref={neptuneAtmoMat} dispose={null} vertexShader={ATMO_VERT} fragmentShader={ATMO_FRAG} uniforms={neptuneAtmoUniforms} transparent depthWrite={false} side={THREE.BackSide} blending={THREE.AdditiveBlending} fog={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]} dispose={null} renderOrder={3} raycast={() => null}>
+            <primitive object={neptuneRingGeo} attach="geometry" />
+            <shaderMaterial ref={neptuneRingMat} dispose={null} vertexShader={RING_VERT} fragmentShader={NEPTUNE_RING_FRAG} uniforms={neptuneRingUniforms} transparent depthWrite={false} side={THREE.DoubleSide} fog={false} />
+          </mesh>
+        </group>
       </group>
 
-      {MINI_MOONS.map((moon, index) => (
-        <mesh
-          key={moon.color + index}
-          ref={(node) => {
-            miniMeshes.current[index] = node
-          }}
-          scale={moon.radius}
-          dispose={null}
-          renderOrder={3}
-          raycast={() => null}
-        >
-          <primitive object={miniGeo} attach="geometry" />
-          <shaderMaterial
-            ref={(node) => {
-              miniMats.current[index] = node
-            }}
-            dispose={null}
-            vertexShader={PLANET_VERT}
-            fragmentShader={MINI_MOON_FRAG}
-            uniforms={miniUniforms[index]}
-            transparent
-            depthWrite
-            fog={false}
-          />
-        </mesh>
-      ))}
-
-      <points dispose={null} geometry={nebulaGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-        <shaderMaterial ref={nebulaMat} dispose={null} vertexShader={NEBULA_VERT} fragmentShader={NEBULA_FRAG} uniforms={nebulaUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-      </points>
-      <points dispose={null} geometry={birthGeo} frustumCulled={false} renderOrder={4} raycast={() => null}>
-        <shaderMaterial ref={birthMat} dispose={null} vertexShader={BIRTH_VERT} fragmentShader={BIRTH_FRAG} uniforms={birthUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-      </points>
-
-      {constellations.lines.map((item, index) => (
-        <lineSegments key={CONSTELLATIONS[index]?.color ?? index} dispose={null} geometry={item.line} frustumCulled={false} renderOrder={3} raycast={() => null}>
-          <primitive object={constellations.materials[index]} attach="material" />
-        </lineSegments>
-      ))}
-      <points dispose={null} geometry={constellations.stars} frustumCulled={false} renderOrder={4} raycast={() => null}>
-        <shaderMaterial ref={constMat} dispose={null} vertexShader={CONST_VERT} fragmentShader={CONST_FRAG} uniforms={constUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-      </points>
-
-      <mesh position={[0, -0.35, 0]} rotation={[-Math.PI / 2, 0, 0]} dispose={null} renderOrder={2} raycast={() => null}>
-        <primitive object={floorGeo} attach="geometry" />
-        <shaderMaterial
-          ref={floorMat}
-          dispose={null}
-          vertexShader={FLOOR_VERT}
-          fragmentShader={FLOOR_FRAG}
-          uniforms={floorUniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          fog={false}
-        />
+      <mesh ref={vega} position={[-7.5, 18.5, -76]} dispose={null} renderOrder={3} raycast={() => null}>
+        <primitive object={vegaGeo} attach="geometry" />
+        <shaderMaterial ref={vegaMat} dispose={null} vertexShader={BILLBOARD_VERT} fragmentShader={BILLBOARD_FRAG} uniforms={vegaUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
       </mesh>
-
-      <points dispose={null} geometry={bandGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-        <shaderMaterial
-          ref={bandMat}
-          dispose={null}
-          vertexShader={BAND_VERT}
-          fragmentShader={BAND_FRAG}
-          uniforms={bandUniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          fog={false}
-        />
-      </points>
-      <points dispose={null} geometry={clusterGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
-        <shaderMaterial
-          ref={clusterMat}
-          vertexShader={BAND_VERT}
-          fragmentShader={BAND_FRAG}
-          uniforms={bandUniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          fog={false}
-          dispose={null}
-        />
-      </points>
-
-      <mesh position={[1.5, 5.2, 34]} dispose={null} renderOrder={3} raycast={() => null}>
-        <primitive object={moonGeo} attach="geometry" />
-        <shaderMaterial
-          ref={moonMat}
-          dispose={null}
-          vertexShader={MOON_VERT}
-          fragmentShader={MOON_FRAG}
-          uniforms={moonUniforms}
-          transparent
-          depthWrite
-          fog={false}
-        />
+      <mesh ref={altair} position={[8.5, 10.5, -76]} dispose={null} renderOrder={3} raycast={() => null}>
+        <primitive object={altairGeo} attach="geometry" />
+        <shaderMaterial ref={altairMat} dispose={null} vertexShader={BILLBOARD_VERT} fragmentShader={BILLBOARD_FRAG} uniforms={altairUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
       </mesh>
+      <points geometry={companionGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
+        <shaderMaterial ref={starMat} dispose={null} vertexShader={POINT_VERT} fragmentShader={POINT_FRAG} uniforms={starUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      </points>
+      <lineSegments ref={lyraLine} geometry={lyraLineGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
+        <lineBasicMaterial color="#a9ceff" transparent opacity={0} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      </lineSegments>
+      <lineSegments ref={altairLine} geometry={altairLineGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
+        <lineBasicMaterial color="#ffe0a8" transparent opacity={0} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      </lineSegments>
+      <points geometry={bridge.points} frustumCulled={false} renderOrder={3} raycast={() => null}>
+        <shaderMaterial ref={bridgeMat} dispose={null} vertexShader={DUST_VERT} fragmentShader={DUST_FRAG} uniforms={bridgeUniforms} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+      </points>
+      <primitive ref={bridgeLine} object={bridge.line} />
     </group>
   )
 }

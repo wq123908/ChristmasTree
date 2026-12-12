@@ -12,9 +12,9 @@ import { FOLIAGE, radiusAt, Y_BASE } from './treeShape'
 const COUNT = 24000
 const HUB_Y = 1.6
 
-/** 与 StarfieldDome 同一银道面：银心在正前方，倾角 38°。 */
-const GALACTIC_CENTER = new THREE.Vector3(0.22, 0.25, -1).normalize()
-const GALACTIC_TILT = (38 * Math.PI) / 180
+/** 与 StarfieldDome 同一银道面：银河从头顶垂落到正前方。 */
+const GALACTIC_CENTER = new THREE.Vector3(0.08, 0.22, -1).normalize()
+const GALACTIC_TILT = (58 * Math.PI) / 180
 
 function galacticFrame() {
   const center = GALACTIC_CENTER.clone()
@@ -44,10 +44,9 @@ const VERT = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aPhase;
-  attribute float aSparkle;
+  attribute float aLayer;
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vSparkle;
 
   vec3 rotateY(vec3 p, float a) {
     float c = cos(a);
@@ -82,12 +81,16 @@ const VERT = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(-mv.z, 0.2);
-    float nearFade = smoothstep(0.35, 0.85, dist);
-    float twinkle = 0.84 + 0.16 * sin(uTime * (0.7 + aPhase * 1.4) + aPhase * 40.0);
-    gl_PointSize = clamp(aSize * (0.82 + 0.25 * twinkle) * uPixelRatio * (22.0 / dist), 1.1, 10.5 * uPixelRatio);
-    vAlpha = mix(0.16, 0.58, e) * twinkle * mix(1.0, nearFade, e);
+    float nearFade = smoothstep(2.4, 6.0, dist);
+    float twinkle = 0.86 + 0.14 * sin(uTime * (0.55 + aPhase * 1.1) + aPhase * 40.0);
+    if (aLayer > 0.5) {
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (18.0 / dist), 0.6, 2.4 * uPixelRatio);
+      vAlpha = mix(0.12, 0.20, e) * twinkle * nearFade;
+    } else {
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (18.0 / dist), 0.75, 3.6 * uPixelRatio);
+      vAlpha = mix(0.16, 0.72, e) * twinkle;
+    }
     vColor = mix(vec3(1.0, 0.86, 0.62), aColor, e);
-    vSparkle = aSparkle * twinkle * e;
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -95,32 +98,22 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vSparkle;
   void main() {
     vec2 uv = gl_PointCoord - 0.5;
     float d = length(uv) * 2.0;
     if (d > 1.0) discard;
-    float core = exp(-d * d * 18.0);
-    float halo = exp(-d * d * 4.5) * 0.16;
-    float crossA = max(0.0, 1.0 - abs(uv.x) * 40.0) * max(0.0, 1.0 - abs(uv.y) * 7.0);
-    float crossB = max(0.0, 1.0 - abs(uv.y) * 40.0) * max(0.0, 1.0 - abs(uv.x) * 7.0);
-    float sparkle = (crossA + crossB) * vSparkle * 0.4;
-    float a = (core + halo) * vAlpha + sparkle * 0.28;
+    float core = exp(-d * d * 16.0);
+    float a = core * vAlpha;
     if (a < 0.004) discard;
     gl_FragColor = vec4(vColor, min(a, 0.94));
   }
 `
 
 const IVORY = new THREE.Color('#fff6ea')
+const ICE = new THREE.Color('#bfd6ff')
 const GOLD = new THREE.Color('#f3d2a2')
-const ICE = new THREE.Color('#c5d6ff')
 const ROSE = new THREE.Color('#e7b7c6')
-const ARM_GOLD = new THREE.Color('#ffd89e')
-const ARM_ROSE = new THREE.Color('#f0a8c8')
-const ARM_ICE = new THREE.Color('#b4d4ff')
-const ARM_VIOLET = new THREE.Color('#c4b0ff')
-const ARM_COUNT = Math.floor(COUNT * 0.45)
-const BAND_COUNT = Math.floor(COUNT * 0.35)
+const FAR_COUNT = 22800
 
 const _forward = new THREE.Vector3()
 const _center = new THREE.Vector3()
@@ -154,13 +147,12 @@ export function Galaxy() {
 
   const geometry = useMemo(() => {
     const rng = createRng(20251204)
-    const gaussian = () => (rng() + rng() + rng() - 1.5) / 1.5
     const tree = new Float32Array(COUNT * 3)
     const galaxy = new Float32Array(COUNT * 3)
     const colors = new Float32Array(COUNT * 3)
     const sizes = new Float32Array(COUNT)
     const phases = new Float32Array(COUNT)
-    const sparkles = new Float32Array(COUNT)
+    const layers = new Float32Array(COUNT)
     const scratch = new THREE.Color()
 
     for (let i = 0; i < COUNT; i++) {
@@ -180,60 +172,49 @@ export function Galaxy() {
         tree[i * 3 + 2] = TREE.z + Math.sin(angle) * r
       }
 
-      let inBand = false
-      if (i < ARM_COUNT) {
-        const arm = i & 1
-        const u = Math.pow(rng(), 0.78)
-        const radius = 3.0 + u * 13.0
-        const theta = arm * Math.PI + u * Math.PI * 3.2 + (rng() - 0.5) * (0.25 + u * 0.45)
-        const y = -0.15 + u * 7.35 + (rng() - 0.5) * (0.45 + u * 1.1)
-        _dir.set(Math.cos(theta) * radius, y, Math.sin(theta) * radius)
-        if (arm === 0) {
-          scratch.copy(ARM_GOLD)
-          if (rng() < 0.22) scratch.lerp(ARM_ROSE, 0.55)
-        } else {
-          scratch.copy(ARM_ICE)
-          if (rng() < 0.22) scratch.lerp(ARM_VIOLET, 0.55)
+      if (i < FAR_COUNT) {
+        let placed = false
+        for (let guard = 0; guard < 16 && !placed; guard++) {
+          const lon = rng() < 0.65 ? -1.2 + rng() * 2.4 : -Math.PI + rng() * Math.PI * 2
+          const u1 = Math.max(1e-7, rng())
+          const u2 = rng()
+          const lat = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2) * 0.16
+          if (Math.abs(lat) < 0.042 && rng() < 0.6) continue
+          const radius = 68 + rng() * 47
+          placeOnBand(lon, lat, radius, _dir)
+          placed = true
         }
-      } else if (i < ARM_COUNT + BAND_COUNT) {
-        inBand = true
-        const lon = rng() < 0.36 ? gaussian() * 1.7 : rng() * Math.PI * 2
-        const bulge = Math.exp(-lon * lon * 1.05)
-        let lat = gaussian() * (0.05 + bulge * 0.085)
-        const lane = Math.sin(lon * 2.3 + 0.45) * 0.032 + Math.sin(lon * 5.4 - 0.6) * 0.016
-        const gap = 0.016 + bulge * 0.014
-        if (Math.abs(lat - lane) < gap) lat += Math.sign(lat - lane || 1) * (0.05 + rng() * 0.045)
-        const radius = 8 + rng() * 14
-        placeOnBand(lon, lat, radius, _dir)
+        if (!placed) placeOnBand(rng() * Math.PI * 2, 0.2, 90, _dir)
+        layers[i] = 0
+        sizes[i] = rng() < 0.03 ? 2.4 + rng() * 0.8 : 0.65 + rng() * 1.45
       } else {
-        const radius = 2.4 + rng() * 10.6
-        const theta = rng() * Math.PI * 2
-        const phi = Math.acos(2 * rng() - 1)
-        _dir.set(
-          radius * Math.sin(phi) * Math.cos(theta),
-          HUB_Y + radius * Math.cos(phi),
-          radius * Math.sin(phi) * Math.sin(theta),
-        )
+        let y = -2
+        for (let guard = 0; guard < 10 && y < -0.8; guard++) {
+          const radius = 5 + rng() * 13
+          const theta = rng() * Math.PI * 2
+          const phi = Math.acos(2 * rng() - 1)
+          _dir.set(
+            radius * Math.sin(phi) * Math.cos(theta),
+            radius * Math.cos(phi),
+            radius * Math.sin(phi) * Math.sin(theta),
+          )
+          y = _dir.y
+        }
+        layers[i] = 1
+        sizes[i] = 0.5 + rng() * 0.6
       }
       galaxy[i * 3] = _dir.x
       galaxy[i * 3 + 1] = _dir.y
       galaxy[i * 3 + 2] = _dir.z
 
-      if (i >= ARM_COUNT) {
-        const roll = rng()
-        if (roll < 0.05) scratch.copy(ROSE)
-        else if (roll < 0.28) scratch.copy(ICE)
-        else if (roll < 0.62) scratch.copy(IVORY)
-        else scratch.copy(GOLD)
-      }
-      const dim = i < ARM_COUNT ? 1 : inBand ? 0.82 + rng() * 0.28 : 0.66 + rng() * 0.28
-      colors[i * 3] = scratch.r * dim
-      colors[i * 3 + 1] = scratch.g * dim
-      colors[i * 3 + 2] = scratch.b * dim
-
-      const sparkle = rng() < 0.035
-      sizes[i] = sparkle ? 3.6 + rng() * 1.9 : 1.8 + Math.pow(rng(), 0.85) * 2.7
-      sparkles[i] = sparkle ? 1 : 0
+      const roll = rng()
+      if (roll < 0.45) scratch.copy(IVORY)
+      else if (roll < 0.8) scratch.copy(ICE)
+      else if (roll < 0.95) scratch.copy(GOLD)
+      else scratch.copy(ROSE)
+      colors[i * 3] = scratch.r
+      colors[i * 3 + 1] = scratch.g
+      colors[i * 3 + 2] = scratch.b
       phases[i] = rng()
     }
 
@@ -244,7 +225,7 @@ export function Galaxy() {
     geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3))
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
     geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
-    geo.setAttribute('aSparkle', new THREE.BufferAttribute(sparkles, 1))
+    geo.setAttribute('aLayer', new THREE.BufferAttribute(layers, 1))
     return geo
   }, [])
 
@@ -315,13 +296,14 @@ export function Galaxy() {
   })
 
   return (
-    <points geometry={geometry} frustumCulled={false} renderOrder={6}>
+    <points geometry={geometry} frustumCulled={false} renderOrder={1}>
       <shaderMaterial
         ref={material}
         vertexShader={VERT}
         fragmentShader={FRAG}
         uniforms={uniforms}
         transparent
+        depthTest
         depthWrite={false}
         fog={false}
         blending={THREE.AdditiveBlending}
