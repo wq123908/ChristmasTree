@@ -24,7 +24,7 @@ export function Lighting() {
   const warmSky = useMemo(() => new THREE.Color('#8fa8e8'), [])
   const dreamSky = useMemo(() => new THREE.Color('#5a7cff'), [])
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const k = 1 - Math.exp(-2.4 * Math.min(delta, 0.05))
     factor.current += ((lampDim ? 0.4 : 1) - factor.current) * k
     const f = factor.current
@@ -40,7 +40,9 @@ export function Lighting() {
     }
     if (moon.current) moon.current.intensity = THREE.MathUtils.lerp(2.4, 0.012, g)
     if (door.current) door.current.intensity = THREE.MathUtils.lerp(2.2 * f, 0.01, g)
-    if (dream.current) dream.current.intensity = 3.2 * g
+    // 房间还在时梦境蓝光保持关闭，藏起之后再补星河填充光
+    if (dream.current) dream.current.intensity = 3.2 * THREE.MathUtils.smoothstep(g, 0.75, 1)
+    state.scene.environmentIntensity = THREE.MathUtils.lerp(0.22, 0, THREE.MathUtils.smoothstep(g, 0, 0.75))
   })
 
   return (

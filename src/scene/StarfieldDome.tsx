@@ -50,6 +50,7 @@ function smoothstep(edge0: number, edge1: number, x: number) {
 
 /** 半径 85–140m 的深空天球：星等幂律，绝大多数是针尖，约 3% 带极短星芒 */
 export function StarfieldDome() {
+  const points = useRef<THREE.Points>(null)
   const material = useRef<THREE.ShaderMaterial>(null)
 
   const geometry = useMemo(() => {
@@ -97,13 +98,15 @@ export function StarfieldDome() {
   useFrame(({ clock, gl }) => {
     const mat = material.current
     if (!mat) return
+    const fade = smoothstep(0.45, 0.95, galaxyMorph.value)
     mat.uniforms.uTime.value = clock.getElapsedTime()
-    mat.uniforms.uFade.value = smoothstep(0.45, 0.95, galaxyMorph.value)
+    mat.uniforms.uFade.value = fade
     mat.uniforms.uPixelRatio.value = gl.getPixelRatio()
+    if (points.current) points.current.visible = fade > 0.002
   })
 
   return (
-    <points geometry={geometry} frustumCulled={false} renderOrder={2}>
+    <points ref={points} geometry={geometry} visible={false} frustumCulled={false} renderOrder={2}>
       <shaderMaterial
         ref={material}
         vertexShader={VERT}

@@ -101,25 +101,25 @@ function HeroStar({
       >
         {/* 钻石十字星芒 */}
         <sprite scale={[0.9, 0.9, 1]} renderOrder={7}>
-          <spriteMaterial ref={burst} map={starburst} color={color} opacity={0} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
+          <spriteMaterial ref={burst} map={starburst} color={color} opacity={0} transparent fog={false} blending={THREE.AdditiveBlending} depthWrite={false} />
         </sprite>
         {/* 柔和呼吸光晕 */}
         <sprite scale={[0.62, 0.62, 1]} renderOrder={7}>
-          <spriteMaterial ref={halo} map={glow} color={color} opacity={0} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
+          <spriteMaterial ref={halo} map={glow} color={color} opacity={0} transparent fog={false} blending={THREE.AdditiveBlending} depthWrite={false} />
         </sprite>
         {/* 钻石核心 */}
         <mesh>
           <octahedronGeometry args={[0.036, 0]} />
-          <meshBasicMaterial ref={core} color={coreColor} transparent opacity={0} />
+          <meshBasicMaterial ref={core} color={coreColor} transparent fog={false} opacity={0} />
         </mesh>
         {/* 极细缓转香槟金星环 */}
         <mesh ref={ringA} rotation={[1.15, 0.25, 0]}>
           <torusGeometry args={[0.12, 0.0025, 8, 72]} />
-          <meshBasicMaterial ref={ringMaterial} color={GOLD_LINE} transparent opacity={0} />
+          <meshBasicMaterial ref={ringMaterial} color={GOLD_LINE} transparent fog={false} opacity={0} />
         </mesh>
         <mesh ref={ringB} rotation={[1.45, -0.5, 0]}>
           <torusGeometry args={[0.17, 0.002, 8, 72]} />
-          <meshBasicMaterial ref={ringBMaterial} color={GOLD_LINE} transparent opacity={0} />
+          <meshBasicMaterial ref={ringBMaterial} color={GOLD_LINE} transparent fog={false} opacity={0} />
         </mesh>
       </group>
     </InteractiveSpot>
@@ -200,6 +200,7 @@ function StarLines({ groups }: { groups: React.MutableRefObject<(THREE.Group | n
             }}
             color={GOLD_LINE}
             transparent
+            fog={false}
             opacity={0}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
@@ -207,7 +208,7 @@ function StarLines({ groups }: { groups: React.MutableRefObject<(THREE.Group | n
         </lineSegments>
       ))}
       <lineSegments geometry={heartGeometry} frustumCulled={false} renderOrder={6}>
-        <lineBasicMaterial ref={heartMaterial} color={GOLD_LINE} transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} />
+        <lineBasicMaterial ref={heartMaterial} color={GOLD_LINE} transparent fog={false} opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} />
       </lineSegments>
     </group>
   )

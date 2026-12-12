@@ -162,6 +162,7 @@ export function Galaxy() {
   const pointerTarget = useRef(new THREE.Vector3(0, 1.6, 0))
   const haze = useMemo(() => acquireHazeTexture(), [])
   const veilMats = useRef<(THREE.SpriteMaterial | null)[]>([])
+  const veilSprites = useRef<(THREE.Sprite | null)[]>([])
 
   const geometry = useMemo(() => {
     const rng = createRng(20251204)
@@ -329,7 +330,10 @@ export function Galaxy() {
     const strength = mat.uniforms.uPointerStrength
     strength.value += ((active ? 1 : 0) - strength.value) * (1 - Math.exp(-5 * dt))
     const veilOpacity = fade01(0.35, 0.85, eased)
+    const veilsVisible = veilOpacity > 0.002
     veilMats.current.forEach((veilMat, index) => {
+      const sprite = veilSprites.current[index]
+      if (sprite) sprite.visible = veilsVisible
       if (veilMat) veilMat.opacity = veils[index].opacity * veilOpacity
     })
   })
@@ -348,7 +352,18 @@ export function Galaxy() {
         />
       </points>
       {veils.map((veil, index) => (
-        <sprite key={index} position={veil.position} scale={[veil.scale, veil.scale * 0.62, 1]} frustumCulled={false} renderOrder={5} raycast={() => null}>
+        <sprite
+          key={index}
+          ref={(node) => {
+            veilSprites.current[index] = node
+          }}
+          position={veil.position}
+          scale={[veil.scale, veil.scale * 0.62, 1]}
+          visible={false}
+          frustumCulled={false}
+          renderOrder={5}
+          raycast={() => null}
+        >
           <spriteMaterial
             ref={(node) => {
               veilMats.current[index] = node
@@ -357,6 +372,7 @@ export function Galaxy() {
             color={veil.color}
             transparent
             opacity={0}
+            fog={false}
             depthWrite={false}
             blending={THREE.AdditiveBlending}
           />
