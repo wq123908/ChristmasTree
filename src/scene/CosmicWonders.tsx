@@ -258,6 +258,185 @@ const CORE_FRAG =
   }
 `
 
+const SILK_VERT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec3 p = position;
+    p.y += sin(uv.x * 3.4 + uTime * 0.32) * 0.18;
+    p.z += sin(uv.x * 8.0 + uTime * 0.55) * 0.22 * sin(uv.y * 3.14159);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`
+
+const SILK_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uFade;
+  varying vec2 vUv;
+
+  float hash13(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float vnoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), f.x),
+          mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+      mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), f.x),
+          mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+      f.z
+    );
+  }
+
+  void main() {
+    float waves = 0.74 + 0.26 * sin(vUv.x * 7.5 - uTime * 0.4);
+    waves *= 0.78 + 0.22 * sin(vUv.y * 12.0 + uTime * 0.26 + vUv.x * 3.0);
+    float n = vnoise(vec3(vUv.x * 3.2, vUv.y * 2.4, uTime * 0.05));
+    n = 0.65 * n + 0.35 * vnoise(vec3(vUv.x * 6.0 + 2.0, vUv.y * 4.0, uTime * 0.08));
+    float edge = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+    edge *= smoothstep(0.0, 0.26, vUv.y) * smoothstep(1.0, 0.74, vUv.y);
+    float breath = 0.64 + 0.36 * sin(uTime * 0.48 + vUv.x * 1.6);
+    float alpha = waves * (0.5 + 0.5 * n) * edge * breath * 0.3 * uFade;
+    if (alpha < 0.004) discard;
+    vec3 gold = vec3(1.0, 0.839, 0.627);
+    vec3 rose = vec3(0.953, 0.620, 0.769);
+    vec3 violet = vec3(0.612, 0.545, 1.0);
+    vec3 col = mix(gold, rose, smoothstep(0.15, 0.72, vUv.x));
+    col = mix(col, violet, smoothstep(0.35, 0.92, vUv.y) * 0.72);
+    gl_FragColor = vec4(col, alpha);
+  }
+`
+
+const METEOR_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+const METEOR_FRAG = /* glsl */ `
+  uniform float uHead;
+  uniform float uFade;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+  void main() {
+    float behind = uHead - vUv.x;
+    float alive = step(0.0, behind) * step(behind, 0.46);
+    float head = exp(-behind * 26.0);
+    float tail = exp(-behind * 6.2);
+    float across = smoothstep(0.0, 0.32, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
+    float alpha = alive * (head * 1.2 + tail * 0.5) * across * uFade;
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(uColor * (0.75 + head * 0.9), alpha);
+  }
+`
+
+const BOKEH_VERT = /* glsl */ `
+  attribute float aSize;
+  attribute float aPhase;
+  attribute vec3 aColor;
+  uniform float uTime;
+  uniform float uFade;
+  uniform float uPixelRatio;
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec3 p = position;
+    p.y += sin(uTime * 0.22 + aPhase) * 0.2;
+    p.x += cos(uTime * 0.16 + aPhase * 1.7) * 0.1;
+    p.z += sin(uTime * 0.14 + aPhase * 2.2) * 0.08;
+    vec4 world = modelMatrix * vec4(p, 1.0);
+    float camDist = distance(world.xyz, cameraPosition);
+    float nearFade = smoothstep(1.1, 1.75, camDist);
+    float breath = 0.45 + 0.55 * sin(uTime * 0.7 + aPhase * 6.2831);
+    vec4 mv = viewMatrix * world;
+    gl_PointSize = clamp(aSize * breath * uPixelRatio * (36.0 / max(camDist, 0.8)), 2.0, 22.0 * uPixelRatio);
+    vColor = aColor;
+    vAlpha = uFade * breath * nearFade;
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const BOKEH_FRAG = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv) * 2.0;
+    if (d > 1.0) discard;
+    float disk = exp(-d * d * 4.4);
+    float ring = exp(-pow(d - 0.55, 2.0) * 10.0) * 0.22;
+    float alpha = (disk + ring) * vAlpha;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(vColor, alpha);
+  }
+`
+
+const BOKEH_COUNT = 70
+
+const METEOR_DEFS = [
+  { color: '#ffe0a8', period: 5.2, offset: 0.4, flight: 1.7 },
+  { color: '#f7a6c8', period: 5.2, offset: 0.4, flight: 1.7 },
+  { color: '#ffe0a8', period: 4.6, offset: 2.3, flight: 1.55 },
+  { color: '#f7a6c8', period: 6.0, offset: 3.8, flight: 1.75 },
+] as const
+
+function curvedStrip(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, width: number, segU = 88, segV = 10) {
+  const row = segV + 1
+  const pos = new Float32Array((segU + 1) * row * 3)
+  const uv = new Float32Array((segU + 1) * row * 2)
+  const index: number[] = []
+  const point = new THREE.Vector3()
+  const tangent = new THREE.Vector3()
+  const side = new THREE.Vector3()
+  const spanA = new THREE.Vector3()
+  const spanB = new THREE.Vector3()
+  for (let i = 0; i <= segU; i++) {
+    const t = i / segU
+    const u = 1 - t
+    point.set(0, 0, 0).addScaledVector(p0, u * u).addScaledVector(p1, 2 * u * t).addScaledVector(p2, t * t)
+    tangent.copy(spanA.copy(p1).sub(p0).multiplyScalar(2 * u)).add(spanB.copy(p2).sub(p1).multiplyScalar(2 * t))
+    if (tangent.lengthSq() < 1e-8) tangent.set(0, 0, -1)
+    tangent.normalize()
+    side.crossVectors(tangent, new THREE.Vector3(0, 1, 0))
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0)
+    side.normalize()
+    for (let j = 0; j <= segV; j++) {
+      const v = j / segV
+      const across = (v - 0.5) * width
+      const o = i * row + j
+      pos[o * 3] = point.x + side.x * across
+      pos[o * 3 + 1] = point.y + side.y * across
+      pos[o * 3 + 2] = point.z + side.z * across
+      uv[o * 2] = t
+      uv[o * 2 + 1] = v
+    }
+  }
+  for (let i = 0; i < segU; i++) {
+    for (let j = 0; j < segV; j++) {
+      const a = i * row + j
+      index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  geo.setIndex(index)
+  geo.computeBoundingSphere()
+  return geo
+}
+
+function v3(x: number, y: number, z: number) {
+  return new THREE.Vector3(x, y, z)
+}
+
 function smoothstep(edge0: number, edge1: number, x: number) {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)))
   return t * t * (3 - 2 * t)
@@ -282,6 +461,10 @@ export function CosmicWonders() {
   const galaxyBase = useRef(new THREE.Quaternion())
   const galaxySpin = useRef(new THREE.Quaternion())
   const spin = useRef(0)
+  const romance = useRef<THREE.Group>(null)
+  const silkMats = useRef<(THREE.ShaderMaterial | null)[]>([])
+  const bokehMat = useRef<THREE.ShaderMaterial>(null)
+  const meteorMats = useRef<(THREE.ShaderMaterial | null)[]>([])
 
   const planetGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS, 64, 48), [])
   const atmoGeo = useMemo(() => new THREE.SphereGeometry(2.55, 48, 32), [])
@@ -339,6 +522,64 @@ export function CosmicWonders() {
   const starUniforms = useMemo(() => ({ uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
   const coreUniforms = useMemo(() => ({ uFade: { value: 0 } }), [])
 
+  const silkGeos = useMemo(
+    () => [
+      curvedStrip(v3(-2.4, 8.8, -26.2), v3(6.5, 9.6, -29.2), v3(16.2, 6.4, -33.4), 3.1, 96, 12),
+      curvedStrip(v3(0.4, 7.2, -27.4), v3(8.2, 7.9, -30.0), v3(15.4, 5.6, -32.6), 2.4, 84, 10),
+    ],
+    [],
+  )
+  const meteorGeos = useMemo(
+    () => [
+      curvedStrip(v3(17.5, 10.4, -24), v3(4, 9.1, -28), v3(-10, 7.2, -33), 0.62, 48, 4),
+      curvedStrip(v3(16.6, 8.6, -23.2), v3(3.2, 7.2, -27.2), v3(-10.8, 5.4, -32.2), 0.58, 48, 4),
+      curvedStrip(v3(13.5, 11.2, -22.5), v3(1, 9.6, -27), v3(-14, 7.6, -32), 0.5, 48, 4),
+      curvedStrip(v3(11, 9.4, -25), v3(-1, 8.6, -28.5), v3(-13, 6.8, -33), 0.48, 48, 4),
+    ],
+    [],
+  )
+  const bokehGeo = useMemo(() => {
+    const rng = createRng(90821)
+    const pos = new Float32Array(BOKEH_COUNT * 3)
+    const color = new Float32Array(BOKEH_COUNT * 3)
+    const size = new Float32Array(BOKEH_COUNT)
+    const phase = new Float32Array(BOKEH_COUNT)
+    const gold = new THREE.Color('#ffdfb0')
+    const rose = new THREE.Color('#f7b8d4')
+    const scratch = new THREE.Color()
+    for (let i = 0; i < BOKEH_COUNT; i++) {
+      const radius = 1.8 + Math.pow(rng(), 0.85) * 4.7
+      const theta = rng() * Math.PI * 2
+      const lift = (rng() - 0.35) * 2.4
+      pos[i * 3] = Math.cos(theta) * radius
+      pos[i * 3 + 1] = 1.6 + lift
+      pos[i * 3 + 2] = Math.sin(theta) * radius
+      scratch.copy(rng() < 0.62 ? gold : rose)
+      color[i * 3] = scratch.r
+      color[i * 3 + 1] = scratch.g
+      color[i * 3 + 2] = scratch.b
+      size[i] = 1.15 + rng() * 1.35
+      phase[i] = rng()
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3))
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
+    return geo
+  }, [])
+  const silkUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 } }), [])
+  const bokehUniforms = useMemo(() => ({ uTime: { value: 0 }, uFade: { value: 0 }, uPixelRatio: { value: 1 } }), [])
+  const meteorUniforms = useMemo(
+    () =>
+      METEOR_DEFS.map((meteor) => ({
+        uHead: { value: -1 },
+        uFade: { value: 0 },
+        uColor: { value: new THREE.Color(meteor.color) },
+      })),
+    [],
+  )
+
   useLayoutEffect(() => {
     const group = galaxy.current
     if (!group) return
@@ -348,7 +589,7 @@ export function CosmicWonders() {
   }, [])
 
   useEffect(() => {
-    const geos = [planetGeo, atmoGeo, ringGeo, moonGeo, coreGeo, galaxyGeo]
+    const geos = [planetGeo, atmoGeo, ringGeo, moonGeo, coreGeo, galaxyGeo, ...silkGeos, ...meteorGeos, bokehGeo]
     return () => {
       geos.forEach((geo) => geo.dispose())
       disposeMaterial(planetMat.current)
@@ -357,8 +598,11 @@ export function CosmicWonders() {
       disposeMaterial(moonMat.current)
       disposeMaterial(starMat.current)
       disposeMaterial(coreMat.current)
+      silkMats.current.forEach((material) => disposeMaterial(material))
+      disposeMaterial(bokehMat.current)
+      meteorMats.current.forEach((material) => disposeMaterial(material))
     }
-  }, [planetGeo, atmoGeo, ringGeo, moonGeo, coreGeo, galaxyGeo])
+  }, [planetGeo, atmoGeo, ringGeo, moonGeo, coreGeo, galaxyGeo, silkGeos, meteorGeos, bokehGeo])
 
   useFrame(({ clock, gl }, delta) => {
     const fade = smoothstep(0.45, 0.95, galaxyMorph.value)
@@ -380,6 +624,25 @@ export function CosmicWonders() {
     }
     if (coreMat.current) coreMat.current.uniforms.uFade.value = fade
     if (root.current) root.current.visible = fade > 0.002
+    const romanceFade = smoothstep(0.5, 0.95, galaxyMorph.value)
+    if (romance.current) romance.current.visible = romanceFade > 0.002
+    silkMats.current.forEach((material) => {
+      if (!material) return
+      material.uniforms.uFade.value = romanceFade
+      material.uniforms.uTime.value = time
+    })
+    if (bokehMat.current) {
+      bokehMat.current.uniforms.uFade.value = romanceFade
+      bokehMat.current.uniforms.uTime.value = time
+      bokehMat.current.uniforms.uPixelRatio.value = gl.getPixelRatio()
+    }
+    meteorMats.current.forEach((material, index) => {
+      const def = METEOR_DEFS[index]
+      if (!material || !def) return
+      const cycle = (time + def.offset) % def.period
+      material.uniforms.uFade.value = romanceFade
+      material.uniforms.uHead.value = cycle < def.flight ? cycle / def.flight : -0.25
+    })
     if (planetMesh.current) planetMesh.current.rotation.y += dt * 0.05
     if (ringMesh.current) ringMesh.current.rotation.z += dt * 0.04
     const disk = galaxy.current
@@ -439,7 +702,7 @@ export function CosmicWonders() {
         </group>
       </group>
 
-      <group ref={galaxy} position={[15.5, 6.8, -46]} scale={1.55}>
+      <group ref={galaxy} position={[11.8, 6.2, -44]} scale={1.4}>
         <points dispose={null} geometry={galaxyGeo} frustumCulled={false} renderOrder={3} raycast={() => null}>
           <shaderMaterial
             ref={starMat}
@@ -467,6 +730,58 @@ export function CosmicWonders() {
             fog={false}
           />
         </mesh>
+      </group>
+
+      <group ref={romance} visible={false}>
+        {silkGeos.map((geo, index) => (
+          <mesh key={index} dispose={null} geometry={geo} frustumCulled={false} renderOrder={4} raycast={() => null}>
+            <shaderMaterial
+              ref={(node) => {
+                silkMats.current[index] = node
+              }}
+              dispose={null}
+              vertexShader={SILK_VERT}
+              fragmentShader={SILK_FRAG}
+              uniforms={silkUniforms}
+              transparent
+              depthWrite={false}
+              side={THREE.DoubleSide}
+              blending={THREE.AdditiveBlending}
+              fog={false}
+            />
+          </mesh>
+        ))}
+        {meteorGeos.map((geo, index) => (
+          <mesh key={index} dispose={null} geometry={geo} frustumCulled={false} renderOrder={6} raycast={() => null}>
+            <shaderMaterial
+              ref={(node) => {
+                meteorMats.current[index] = node
+              }}
+              dispose={null}
+              vertexShader={METEOR_VERT}
+              fragmentShader={METEOR_FRAG}
+              uniforms={meteorUniforms[index]}
+              transparent
+              depthWrite={false}
+              side={THREE.DoubleSide}
+              blending={THREE.AdditiveBlending}
+              fog={false}
+            />
+          </mesh>
+        ))}
+        <points dispose={null} geometry={bokehGeo} frustumCulled={false} renderOrder={8} raycast={() => null}>
+          <shaderMaterial
+            ref={bokehMat}
+            dispose={null}
+            vertexShader={BOKEH_VERT}
+            fragmentShader={BOKEH_FRAG}
+            uniforms={bokehUniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            fog={false}
+          />
+        </points>
       </group>
 
       <mesh position={[20, 4.5, 24]} dispose={null} renderOrder={3} raycast={() => null}>
