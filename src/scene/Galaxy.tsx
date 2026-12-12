@@ -45,8 +45,10 @@ const VERT = /* glsl */ `
   attribute float aSize;
   attribute float aPhase;
   attribute float aLayer;
+  attribute float aSparkle;
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vSparkle;
 
   vec3 rotateY(vec3 p, float a) {
     float c = cos(a);
@@ -81,16 +83,17 @@ const VERT = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(-mv.z, 0.2);
-    float nearFade = smoothstep(2.4, 6.0, dist);
+    float nearFade = smoothstep(4.0, 10.5, dist);
     float twinkle = 0.86 + 0.14 * sin(uTime * (0.55 + aPhase * 1.1) + aPhase * 40.0);
     if (aLayer > 0.5) {
-      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (18.0 / dist), 0.6, 2.4 * uPixelRatio);
-      vAlpha = mix(0.12, 0.20, e) * twinkle * nearFade;
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (14.0 / dist), 0.9, 2.6 * uPixelRatio);
+      vAlpha = mix(0.14, 0.54, e) * twinkle * nearFade;
     } else {
-      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (18.0 / dist), 0.75, 3.6 * uPixelRatio);
-      vAlpha = mix(0.16, 0.72, e) * twinkle;
+      gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (34.0 / dist), 1.05, 4.4 * uPixelRatio);
+      vAlpha = mix(0.18, 0.88, e) * twinkle;
     }
     vColor = mix(vec3(1.0, 0.86, 0.62), aColor, e);
+    vSparkle = aSparkle;
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -98,12 +101,15 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vSparkle;
   void main() {
     vec2 uv = gl_PointCoord - 0.5;
     float d = length(uv) * 2.0;
     if (d > 1.0) discard;
     float core = exp(-d * d * 16.0);
-    float a = core * vAlpha;
+    float rayH = exp(-abs(uv.y) * 36.0) * exp(-abs(uv.x) * 7.0);
+    float rayV = exp(-abs(uv.x) * 36.0) * exp(-abs(uv.y) * 7.0);
+    float a = core * vAlpha + (rayH + rayV) * vSparkle * vAlpha * 0.42;
     if (a < 0.004) discard;
     gl_FragColor = vec4(vColor, min(a, 0.94));
   }
@@ -113,7 +119,7 @@ const IVORY = new THREE.Color('#fff6ea')
 const ICE = new THREE.Color('#bfd6ff')
 const GOLD = new THREE.Color('#f3d2a2')
 const ROSE = new THREE.Color('#e7b7c6')
-const FAR_COUNT = 22800
+const FAR_COUNT = 18720
 
 const _forward = new THREE.Vector3()
 const _center = new THREE.Vector3()
@@ -153,6 +159,7 @@ export function Galaxy() {
     const sizes = new Float32Array(COUNT)
     const phases = new Float32Array(COUNT)
     const layers = new Float32Array(COUNT)
+    const sparkles = new Float32Array(COUNT)
     const scratch = new THREE.Color()
 
     for (let i = 0; i < COUNT; i++) {
@@ -175,22 +182,24 @@ export function Galaxy() {
       if (i < FAR_COUNT) {
         let placed = false
         for (let guard = 0; guard < 16 && !placed; guard++) {
-          const lon = rng() < 0.65 ? -1.2 + rng() * 2.4 : -Math.PI + rng() * Math.PI * 2
+          const lon = rng() < 0.7 ? -1.1 + rng() * 2.2 : -Math.PI + rng() * Math.PI * 2
           const u1 = Math.max(1e-7, rng())
           const u2 = rng()
-          const lat = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2) * 0.16
-          if (Math.abs(lat) < 0.042 && rng() < 0.6) continue
-          const radius = 68 + rng() * 47
+          const lat = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2) * 0.14
+          if (Math.abs(lat) < 0.038 && rng() < 0.65) continue
+          const radius = 46 + rng() * 46
           placeOnBand(lon, lat, radius, _dir)
           placed = true
         }
-        if (!placed) placeOnBand(rng() * Math.PI * 2, 0.2, 90, _dir)
+        if (!placed) placeOnBand(0.2, 0.12, 70, _dir)
         layers[i] = 0
-        sizes[i] = rng() < 0.03 ? 2.4 + rng() * 0.8 : 0.65 + rng() * 1.45
+        const bright = rng() < 0.08
+        sparkles[i] = bright ? 1 : 0
+        sizes[i] = bright ? 2.4 + rng() * 0.8 : 0.8 + rng() * 1.5
       } else {
-        let y = -2
-        for (let guard = 0; guard < 10 && y < -0.8; guard++) {
-          const radius = 5 + rng() * 13
+        let clear = false
+        for (let guard = 0; guard < 12 && !clear; guard++) {
+          const radius = 11 + rng() * 31
           const theta = rng() * Math.PI * 2
           const phi = Math.acos(2 * rng() - 1)
           _dir.set(
@@ -198,10 +207,14 @@ export function Galaxy() {
             radius * Math.cos(phi),
             radius * Math.sin(phi) * Math.sin(theta),
           )
-          y = _dir.y
+          const dx = _dir.x
+          const dy = _dir.y + 20.2
+          const dz = _dir.z + 20
+          clear = dx * dx + dy * dy + dz * dz > 18.5 * 18.5
         }
         layers[i] = 1
-        sizes[i] = 0.5 + rng() * 0.6
+        sparkles[i] = 0
+        sizes[i] = 0.65 + rng() * 0.8
       }
       galaxy[i * 3] = _dir.x
       galaxy[i * 3 + 1] = _dir.y
@@ -226,6 +239,7 @@ export function Galaxy() {
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
     geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
     geo.setAttribute('aLayer', new THREE.BufferAttribute(layers, 1))
+    geo.setAttribute('aSparkle', new THREE.BufferAttribute(sparkles, 1))
     return geo
   }, [])
 

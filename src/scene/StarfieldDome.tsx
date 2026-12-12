@@ -102,7 +102,7 @@ const SHELL_FRAG = /* glsl */ `
     vec3 jitter = vec3(hash13(ip + 0.17), hash13(ip + 0.41), hash13(ip + 0.73)) - 0.5;
     float d = length(fract(grid) - 0.5 - jitter * 0.75);
     float tw = 0.78 + 0.22 * sin(uTime * (0.35 + h * 1.4) + h * 30.0);
-    return on * smoothstep(radius, 0.0, d) * tw * (0.45 + latBoost) * 1.2;
+    return on * smoothstep(radius, 0.0, d) * tw * (0.45 + latBoost) * 1.38;
   }
 
   void main() {
@@ -150,19 +150,15 @@ const SHELL_FRAG = /* glsl */ `
     vec3 nightA = vec3(0.00784, 0.01569, 0.05098);
     vec3 nightB = vec3(0.01961, 0.03922, 0.10980);
     vec3 night = mix(nightA, nightB, smoothstep(-0.25, 0.8, dir.y));
-    vec3 amber = vec3(0.97, 0.68, 0.36);
-    vec3 roseGold = vec3(0.90, 0.50, 0.46);
-    vec3 indigo = vec3(0.10, 0.24, 0.65);
-    vec3 cyan = vec3(0.24, 0.72, 0.88);
-    vec3 violet = vec3(0.48, 0.28, 0.86);
-    float heart = pow(max(core, 0.0), 2.4);
+    vec3 outer = vec3(0.11, 0.21, 0.48);
+    vec3 filament = vec3(0.46, 0.58, 0.86);
+    vec3 heartCol = vec3(0.86, 0.70, 0.56);
+    float heart = pow(max(core, 0.0), 2.2);
 
-    vec3 bandCol = mix(indigo, cyan, smoothstep(0.04, 0.42, glow));
-    bandCol = mix(bandCol, violet, smoothstep(0.22, 0.78, glow));
-    bandCol = mix(bandCol, amber, clamp(heart, 0.0, 0.8));
-    bandCol = mix(bandCol, roseGold, clamp(heart * 0.7, 0.0, 0.4));
-    vec3 col = night + bandCol * glow * 0.38;
-    col = mix(col, vec3(0.032, 0.016, 0.03), dustMask * 0.82);
+    vec3 bandCol = mix(outer, filament, smoothstep(0.06, 0.48, glow));
+    bandCol = mix(bandCol, heartCol, clamp(heart, 0.0, 0.72));
+    vec3 col = night + bandCol * glow * 0.65;
+    col = mix(col, vec3(0.012, 0.018, 0.045), dustMask * 0.9);
 
     vec3 nebulaViolet = vec3(0.42, 0.32, 0.78);
     vec3 nebulaIce = vec3(0.42, 0.70, 0.95);
@@ -198,7 +194,7 @@ const STAR_VERT = /* glsl */ `
     float dist = max(-mv.z, 1.0);
     gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (112.0 / dist), 1.15, 9.0 * uPixelRatio);
     vBright = aBright;
-    vAlpha = uFade * twinkle * 1.2;
+    vAlpha = uFade * twinkle * 1.38;
     vColor = aColor;
     gl_Position = projectionMatrix * mv;
   }
