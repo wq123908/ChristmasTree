@@ -1,19 +1,24 @@
-import { RoundedBox } from '@react-three/drei'
+import { useEffect, useMemo, useRef } from 'react'
 import { SPOTS } from '../../data/spots'
 import { useAmbienceStore } from '../../store/useAmbienceStore'
+import { useSceneStore } from '../../store/useSceneStore'
 import { useInteractionStore } from '../../store/useInteractionStore'
 import { InteractiveSpot } from '../InteractiveSpot'
 import { ROOM } from '../layout'
-import { getMaterials } from '../materials'
+import { baySeat } from './windowJoinery'
 import { StringLights } from '../StringLights'
-import { WBoxFromTo } from '../WBox'
+import { BoatSouvenir } from '../wetland/WishingBoats'
 
 /** 右后落地雪景窗台：木格窗外飘雪，窗边软坐垫、抱枕与星星串灯；点击窗外夜空召唤许愿流星 */
 export function WindowBay() {
-  const m = getMaterials()
+  const seats = useMemo(baySeat, [])
   const z = -ROOM.halfZ
   const summonMeteor = useAmbienceStore((s) => s.summonMeteor)
   const openModal = useInteractionStore((s) => s.openModal)
+  const visited = useSceneStore((s) => s.visited.includes('wetland'))
+  const revisit = useSceneStore((s) => s.enterVoyage)
+  const pending = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(pending.current), [])
 
   return (
     <group>
@@ -21,24 +26,28 @@ export function WindowBay() {
       <InteractiveSpot
         spot={SPOTS.window}
         onTrigger={() => {
+          if (pending.current !== undefined) return
           summonMeteor()
-          window.setTimeout(() => openModal({ type: 'wish' }), 2000)
+          const { flyTarget } = useSceneStore.getState()
+          pending.current = window.setTimeout(() => {
+            pending.current = undefined
+            const scene = useSceneStore.getState()
+            if (scene.phase === 'explore' && scene.flyTarget === flyTarget && !scene.isGalaxyMode &&
+                !useInteractionStore.getState().modal) openModal({ type: 'wish' })
+          }, 1150)
         }}
       >
         <mesh position={[2.0, 1.6, z + 0.03]}>
           <planeGeometry args={[3.2, 2.7]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
+        {visited && <BoatSouvenir onSelect={() => revisit('wetland')} />}
       </InteractiveSpot>
 
-      {/* 窗台木凳与软垫 */}
-      <WBoxFromTo from={[0.6, 0, z + 0.05]} to={[3.4, 0.4, z + 0.65]} material={m.wood} cast />
-      <RoundedBox args={[2.72, 0.1, 0.56]} radius={0.04} smoothness={4} position={[2.0, 0.45, z + 0.36]} material={m.knitCream} castShadow receiveShadow />
-
-      {/* 抱枕 */}
-      <RoundedBox args={[0.36, 0.32, 0.13]} radius={0.05} smoothness={4} position={[1.05, 0.66, z + 0.2]} rotation={[-0.25, 0.2, 0]} material={m.knitRed} castShadow />
-      <RoundedBox args={[0.34, 0.3, 0.13]} radius={0.05} smoothness={4} position={[2.05, 0.65, z + 0.18]} rotation={[-0.28, -0.1, 0]} material={m.knitMustard} castShadow />
-      <RoundedBox args={[0.36, 0.32, 0.13]} radius={0.05} smoothness={4} position={[2.95, 0.66, z + 0.2]} rotation={[-0.25, -0.25, 0]} material={m.knitGreen} castShadow />
+      {seats.map(({geometry, material}) =>
+        <mesh key={material.uuid} geometry={geometry} material={material}
+          castShadow={!material.transparent} receiveShadow={!material.transparent} />
+      )}
 
       {/* 窗顶星星串灯 */}
       <StringLights

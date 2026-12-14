@@ -6,6 +6,7 @@ import { createRng } from '../textures/canvasKit'
 
 const COUNT = 46
 const LIFE = 1.7
+const DURATION = 5.2
 
 const VERT = /* glsl */ `
   attribute vec3 aStart;
@@ -13,11 +14,10 @@ const VERT = /* glsl */ `
   attribute float aDelay;
   attribute float aLength;
   uniform float uTime;
-  uniform float uBegin;
   varying vec2 vUv;
   varying float vFade;
   void main() {
-    float life = clamp((uTime - uBegin - aDelay) / ${LIFE.toFixed(1)}, 0.0, 1.0);
+    float life = clamp((uTime - aDelay) / ${LIFE.toFixed(1)}, 0.0, 1.0);
     vec3 head = aStart + aDir * life * aLength;
     vec3 tail = head - aDir * 0.95;
     vec3 p = mix(tail, head, position.x);
@@ -48,7 +48,6 @@ const FRAG = /* glsl */ `
 export function MeteorShower() {
   const mesh = useRef<THREE.Mesh>(null)
   const material = useRef<THREE.ShaderMaterial>(null)
-  const begin = useRef(-100)
   const lastFinale = useRef(0)
   const lastShower = useRef(0)
 
@@ -69,7 +68,7 @@ export function MeteorShower() {
       dirs[i * 3] = dir.x
       dirs[i * 3 + 1] = dir.y
       dirs[i * 3 + 2] = dir.z
-      delays[i] = rng() * 4.4
+      delays[i] = rng() * (DURATION - LIFE)
       lengths[i] = 3.2 + rng() * 2
     }
     geo.setAttribute('aStart', new THREE.InstancedBufferAttribute(starts, 3))
@@ -80,21 +79,24 @@ export function MeteorShower() {
     return geo
   }, [])
 
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uBegin: { value: -100 } }), [])
+  const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
-  useFrame(({ clock }) => {
+  useFrame((_, delta) => {
     const mat = material.current
-    if (!mat) return
-    const t = clock.getElapsedTime()
-    const { finaleNonce, showerNonce, finaleActive, showerActive } = useGalaxyStore.getState()
-    if (finaleNonce !== lastFinale.current || showerNonce !== lastShower.current) {
-      lastFinale.current = finaleNonce
-      lastShower.current = showerNonce
-      begin.current = t
+    if (!mat || !mesh.current) return
+    const { finaleNonce, showerNonce, finaleActive, showerActive, endFinale } = useGalaxyStore.getState()
+    mesh.current.visible = finaleActive || showerActive
+    if (!mesh.current.visible) return
+    // 流星与结尾共用渲染时钟，切到后台再回来也不会直接跳过整场。
+    const restart = finaleNonce !== lastFinale.current || showerNonce !== lastShower.current
+    lastFinale.current = finaleNonce
+    lastShower.current = showerNonce
+    const time = mat.uniforms.uTime
+    time.value = restart ? 0 : time.value + Math.min(delta, 0.14)
+    if (finaleActive && time.value >= DURATION) {
+      endFinale()
+      mesh.current.visible = false
     }
-    mat.uniforms.uTime.value = t
-    mat.uniforms.uBegin.value = begin.current
-    if (mesh.current) mesh.current.visible = finaleActive || showerActive
   })
 
   return (

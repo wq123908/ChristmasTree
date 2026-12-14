@@ -51,7 +51,7 @@ export function StringLights({
   const scratch = useMemo(() => new THREE.Color(), [])
   useFrame(({ clock }) => {
     if (!twinkle || !bulbs.current) return
-    const t = clock.getElapsedTime()
+    const t = clock.elapsedTime
     for (let i = 0; i < count; i++) {
       const k = 0.6 + 0.4 * Math.sin(t * seeds[i].speed + seeds[i].phase)
       bulbs.current.setColorAt(i, scratch.setRGB(color[0] * 2.5 * k, color[1] * 2.5 * k, color[2] * 2.5 * k))

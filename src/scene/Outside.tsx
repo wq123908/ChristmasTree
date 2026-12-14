@@ -7,7 +7,7 @@ import { getGlowTexture } from './assets'
 
 /**
  * 窗外夜幕 Dome Shader：深邃午夜蓝紫天穹、柔和流动的青绿/香槟金极光丝带、
- * 数千颗微闪繁星，以及远方低对比度、被雾气柔化的松林剪影。
+ * 数千颗微闪繁星，以及地平线上错落的城市灯火。
  */
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -71,15 +71,29 @@ const SKY_FRAG = /* glsl */ `
     return col * ribbon * rays * band;
   }
 
-  // 松林剪影：沿方位角排布的尖顶树冠，带锯齿边缘
-  float treeline(float az, float cells, float seed) {
-    float x = az * cells;
-    float i = floor(x);
-    float f = fract(x);
-    float h = 0.3 + 0.7 * hash21(vec2(i, seed));
-    float tri = 1.0 - abs(f - 0.5) * 2.0;
-    float jag = 0.88 + 0.12 * sin(f * 46.0 + i * 7.0);
-    return h * pow(max(tri, 0.0), 2.6) * jag;
+  // 沿远处地平线铺三层楼群。用连续角坐标锁定窗光，漫游时无屏幕空间游移。
+  vec3 city(vec3 behind, vec2 angle, float count, float level, float depth) {
+    float unit = (angle.x / 6.2831853 + 0.5) * count;
+    float id = floor(unit);
+    float seed = hash21(vec2(id, count));
+    float w = fract(unit);
+    float halfWidth = 0.29 + 0.2 * hash21(vec2(count, id));
+    float roof = level + 0.13 * seed * seed + 0.024 * sin(id * 0.24);
+    float edge = abs(w-0.5);
+    if (edge > halfWidth || angle.y > roof) return behind;
+    float bay = floor(6.0 + seed * 9.0);
+    vec2 p = vec2(w * bay, (roof-angle.y)*count*0.94);
+    vec2 cell = floor(p);
+    vec2 d = abs(fract(p)-0.5);
+    vec2 aperture = 1.0-smoothstep(vec2(0.15,0.145),vec2(0.28,0.24),d);
+    float lit = hash21(cell + vec2(id*37.0,count));
+    float side = step(0.57+seed*0.18,w);
+    vec3 silhouette = mix(vec3(0.018,0.026,0.059),vec3(0.104,0.12,0.2),depth);
+    vec3 base = silhouette * (0.81+0.33*seed-0.22*side);
+    vec3 windowLight = mix(vec3(1.0,0.53,0.19),vec3(0.45,0.64,1.0),step(0.7,lit));
+    float lux = pow(hash21(cell+id*17.0),4.0) * (1.05-0.73*depth);
+    float windows = aperture.x*aperture.y*step(0.04,halfWidth-edge);
+    return base + windowLight*windows*lux + vec3(0.06,0.07,0.11)*(1.0-smoothstep(0.0,0.0018,roof-angle.y));
   }
 
   void main() {
@@ -108,68 +122,14 @@ const SKY_FRAG = /* glsl */ `
     // 极光
     col += aurora(uv) * uAurora * 0.85;
 
-    // 远方雾化松林剪影（两层：远层更淡、更矮）
-    float farLine = 0.012 + 0.034 * treeline(az, 64.0, 2.0);
-    float nearLine = 0.02 + 0.052 * treeline(az, 38.0, 1.0);
-    vec3 fogColor = mix(horizon, vec3(0.1, 0.13, 0.3), 0.35);
-    if (elev < farLine) {
-      col = mix(vec3(0.05, 0.08, 0.16), fogColor, 0.7);
+    if (elev < 0.19) {
+      col += vec3(0.15,0.051,0.025)*exp(-abs(elev)*13.0);
+      col = city(col,uv,139.0,-0.013,0.89);
+      col = city(col,uv,87.0,-0.059,0.52);
+      col = city(col,uv,46.0,-0.19,0.14);
+      col = mix(col,vec3(0.017,0.022,0.051),smoothstep(0.3,0.89,-elev));
     }
-    if (elev < nearLine) {
-      col = mix(vec3(0.02, 0.035, 0.07), fogColor, 0.38);
-    }
-    // 地平线以下：远处雪地的雾色
-    if (elev < 0.0) {
-      col = mix(vec3(0.12, 0.15, 0.33), vec3(0.03, 0.045, 0.1), smoothstep(0.0, -0.5, elev));
-    }
-
     gl_FragColor = vec4(col, 1.0);
-  }
-`
-
-/** 雪地：月光下的蓝白起伏，远处融进夜雾 */
-const GROUND_VERT = /* glsl */ `
-  varying vec3 vWorld;
-  void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
-  }
-`
-
-const GROUND_FRAG = /* glsl */ `
-  uniform vec3 uMoonDir;
-  varying vec3 vWorld;
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
-  }
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p *= 2.0;
-      a *= 0.5;
-    }
-    return v;
-  }
-  void main() {
-    vec2 toFrag = vWorld.xz - cameraPosition.xz;
-    float d = length(toFrag);
-    float n = fbm(vWorld.xz * 0.7);
-    vec3 snow = vec3(0.17, 0.215, 0.39) * (0.72 + 0.56 * n);
-    float align = max(dot(normalize(toFrag + 1e-4), normalize(uMoonDir.xz)), 0.0);
-    snow += vec3(0.22, 0.27, 0.46) * pow(align, 6.0) * 0.55;
-    vec3 fog = vec3(0.12, 0.15, 0.33);
-    gl_FragColor = vec4(mix(snow, fog, smoothstep(5.0, 48.0, d)), 1.0);
   }
 `
 
@@ -214,8 +174,8 @@ const SNOW_FRAG = /* glsl */ `
   }
 `
 
-const MOON_POS = new THREE.Vector3(16, 19, -42)
-const METEOR_FROM = new THREE.Vector3(12.5, 11, -30)
+const MOON_POS = new THREE.Vector3(12, 11, -42)
+const METEOR_FROM = new THREE.Vector3(12.5, 8.8, -30)
 const METEOR_TO = new THREE.Vector3(-2.5, 4.6, -30)
 const METEOR_DURATION = 2.2
 const METEOR_TRAIL = 10
@@ -238,10 +198,9 @@ function getTrailTexture() {
   return trailTexture
 }
 
-/** 窗外世界：极光星空夜幕、雾化松林剪影、Bokeh 飘雪、雪地与许愿流星 */
+/** 窗外世界：极光星空夜幕、城市夜景、飘雪与许愿流星 */
 export function Outside() {
-  const gl = useThree((s) => s.gl)
-  const pixelRatio = gl.getPixelRatio()
+  const pixelRatio = useThree((s) => s.viewport.dpr)
   const glow = getGlowTexture()
   const skyMode = useAmbienceStore((s) => s.skyMode)
   const meteorNonce = useAmbienceStore((s) => s.meteorNonce)
@@ -266,7 +225,6 @@ export function Outside() {
     () => ({ uTime: { value: 0 }, uPixelRatio: { value: pixelRatio }, uHeight: { value: 9 }, uOpacity: { value: 1 } }),
     [pixelRatio],
   )
-  const groundUniforms = useMemo(() => ({ uMoonDir: { value: MOON_POS.clone().normalize() } }), [])
   const meteorDirection = useMemo(() => METEOR_TO.clone().sub(METEOR_FROM).normalize(), [])
   const meteorAngle = Math.atan2(-meteorDirection.y, -meteorDirection.x)
 
@@ -280,7 +238,14 @@ export function Outside() {
     for (let i = 0; i < count; i++) {
       positions[i * 3] = -10 + rng() * 22
       positions[i * 3 + 1] = rng() * 9
-      positions[i * 3 + 2] = -14 + rng() * 10.3
+      positions[i * 3 + 2] = -16 + rng() * 8.1
+      if (i % 6 === 0) {
+        positions[i * 3] = -3.5 + rng() * 7
+        positions[i * 3 + 2] = -8.1 + rng() * 2.14
+      } else if (i % 5 === 0) {
+        positions[i * 3] = (i % 2 ? -1 : 1)*(9.6 + rng()*5)
+        positions[i * 3 + 2] = -9 + rng()*14
+      }
       speeds[i] = 0.3 + rng() * 0.5
       phases[i] = rng() * Math.PI * 2
       sizes[i] = 1.4 + rng() * 2.4
@@ -294,7 +259,7 @@ export function Outside() {
   }, [])
 
   useFrame(({ clock }, delta) => {
-    const t = clock.getElapsedTime()
+    const t = clock.elapsedTime
     const k = 1 - Math.exp(-2.2 * Math.min(delta, 0.05))
     // R3F 会把 uniforms 复制进材质自身，因此直接更新材质上的 uniform
     const sky = skyMaterial.current
@@ -309,6 +274,7 @@ export function Outside() {
     if (snowMat) {
       const opacity = snowMat.uniforms.uOpacity
       opacity.value += ((skyMode === 'snow' ? 1 : skyMode === 'aurora' ? 0.4 : 0) - opacity.value) * k
+      snowMat.uniforms.uPixelRatio.value = pixelRatio
       snowMat.uniforms.uTime.value = t
     }
 
@@ -334,7 +300,7 @@ export function Outside() {
 
   return (
     <group>
-      {/* 夜幕 Dome：星空、极光与雾化松林剪影全部在片元着色器里绘制 */}
+      {/* 夜幕 Dome：星空、极光与城市灯火全部在片元着色器里绘制 */}
       <mesh>
         <sphereGeometry args={[70, 48, 32]} />
         <shaderMaterial
@@ -382,16 +348,6 @@ export function Outside() {
           />
         </mesh>
       </group>
-
-      {/* 雪地 */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, -24]}>
-        <planeGeometry args={[90, 60]} />
-        <shaderMaterial
-          vertexShader={GROUND_VERT}
-          fragmentShader={GROUND_FRAG}
-          uniforms={groundUniforms}
-        />
-      </mesh>
 
       {/* Bokeh 飘雪 */}
       <points geometry={snow} renderOrder={1} frustumCulled={false}>

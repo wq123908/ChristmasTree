@@ -61,7 +61,7 @@ const whisperStars: HeroStar[] = [
     position: ringSlot(0, 4, 3.9, 2.45, 0.9),
     label: '✦ 密语星辰',
     hint: '一颗玫瑰色的星星里好像藏着悄悄话…',
-    whisper: '那天你睡着时睫毛在微微抖动，我看了很久很久。',
+    whisper: '我想和你一起过很多个圣诞节，也想和你一起过中间那些普通的星期三。',
     camera: lookFromCenter(ringSlot(0, 4, 3.9, 2.45, 0.9)),
     icon: Sparkles,
   },
@@ -71,7 +71,7 @@ const whisperStars: HeroStar[] = [
     position: ringSlot(1, 4, 4.15, 1.45, 0.9),
     label: '✦ 密语星辰',
     hint: '玫瑰色的星光在轻轻呼吸…',
-    whisper: '你随口说的那句"有你在真好"，我记到了现在。',
+    whisper: '有一天我们挑沙发的时候，记得提醒我，要挑一张两个人都能躺下的。',
     camera: lookFromCenter(ringSlot(1, 4, 4.15, 1.45, 0.9)),
     icon: Sparkles,
   },
@@ -81,7 +81,7 @@ const whisperStars: HeroStar[] = [
     position: ringSlot(2, 4, 3.35, 1.15, 0.9),
     label: '✦ 密语星辰',
     hint: '有一颗星星离地板很近，像在等谁弯腰…',
-    whisper: '每次你回头冲我笑，我都觉得这辈子值了。',
+    whisper: '这座桥的另一头，有人在等你。是我。',
     camera: lookFromCenter(ringSlot(2, 4, 3.35, 1.15, 0.9)),
     icon: Sparkles,
   },
@@ -103,7 +103,7 @@ const heartStar: HeroStar = {
   kind: 'heart',
   position: [0.2, 2.7, -0.7],
   label: '✦ 星座之心',
-  hint: '星河中央那颗最亮的大星，似乎在等所有星辰点亮…',
+  hint: '读完四颗玫瑰星的悄悄话，或轻点这颗星，看一场流星雨。',
   camera: { position: [0.05, 1.58, 0.85], lookAt: [0.2, 2.7, -0.7] },
   icon: Heart,
 }
@@ -115,9 +115,11 @@ export const TOTAL_HERO_STARS = HERO_STARS.length
 
 /** 星座之心点亮时，各主星在「立体爱心星座」上的落点 */
 export const HEART_CENTER: [number, number, number] = [0, 2.05, -0.2]
-export function heartPoint(index: number, total: number): [number, number, number] {
+export function heartPoint(index: number, total: number, aspect = 16 / 9): [number, number, number] {
   const u = (index / total) * Math.PI * 2
   const x = 16 * Math.sin(u) ** 3
   const y = 13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u)
-  return [x * 0.095, HEART_CENTER[1] + y * 0.085, HEART_CENTER[2] + 0.28 * Math.sin(u * 2)]
+  // 窄窗口按宽度等比收拢轮廓，给星芒留边。
+  const scale = Math.min(1, aspect * 0.95)
+  return [x * 0.095 * scale, HEART_CENTER[1] + y * 0.085 * scale, HEART_CENTER[2] + 0.28 * Math.sin(u * 2) * scale]
 }

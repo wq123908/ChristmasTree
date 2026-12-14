@@ -1,27 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check } from 'lucide-react'
+import { Check, Heart } from 'lucide-react'
 import { gestureEngine } from '../systems/gestureEngine'
 import { useGestureStore } from '../store/useGestureStore'
 import { useSceneStore } from '../store/useSceneStore'
-import { PalmIcon, PinchIcon, SpreadIcon } from './icons/HandIcons'
+import { PalmIcon, PinchIcon } from './icons/HandIcons'
 
 const STEPS = [
   { id: 'palm', title: '张开手掌轻移', sub: '感受房间视角跟随', Icon: PalmIcon },
-  { id: 'pinch', title: '拇指食指轻捏', sub: '体验星尘光标隔空确认', Icon: PinchIcon },
-  { id: 'spread', title: '双手展开或捏合树顶星', sub: '唤醒漫天星河', Icon: SpreadIcon },
+  { id: 'pinch', title: '伸出食指瞄准物件', sub: '停稳 0.7 秒，或轻捏两指确认', Icon: PinchIcon },
+  { id: 'heart', title: '双手比心，保持 0.6 秒', sub: '两食指在上、两拇指在下相接，唤醒星河', Icon: Heart },
 ] as const
 
-/** 15 秒手势微引导：三步实时检测动作并点亮香槟金勾标，可随时跳过 */
+/** 三步实时检测动作，可随时跳过。 */
 export function GestureGuide() {
   const guideOpen = useGestureStore((s) => s.guideOpen)
   const [done, setDone] = useState([false, false, false])
   const [active, setActive] = useState(0)
   const palmStart = useRef<number | null>(null)
+  const pointStart = useRef<number | null>(null)
 
   useEffect(() => {
     if (!guideOpen) return
     setDone([false, false, false])
     setActive(0)
+    palmStart.current = pointStart.current = null
   }, [guideOpen])
 
   useEffect(() => {
@@ -39,9 +41,11 @@ export function GestureGuide() {
             palmStart.current = null
           }
         }
-        if (!next[1] && frame.pinch) next[1] = true
-        if (!next[2] && (frame.spread >= 1 || isGalaxy)) next[2] = true
-        return next
+        if (frame.mode === 'point') pointStart.current ??= performance.now()
+        else pointStart.current = null
+        if (frame.pinch || (pointStart.current !== null && performance.now() - pointStart.current >= 700)) next[1] = true
+        if (frame.heart >= 1 || frame.spread >= 1 || isGalaxy) next[2] = true
+        return next.some((value, i) => value !== prev[i]) ? next : prev
       })
     })
   }, [guideOpen])

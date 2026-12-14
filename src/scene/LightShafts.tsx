@@ -1,84 +1,87 @@
-import { useMemo, useRef } from 'react'
-import { galaxyMorph } from './galaxyState'
+import { useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { panels, useCurtainProgress } from './curtainMotion'
+import { galaxyMorph } from './galaxyState'
 
-/** 月光方向（与 Lighting 中的方向光一致） */
-const MOON_DIR = new THREE.Vector3(-3.4, -6.2, 11).normalize()
+/** 与客厅的月光方向平行，沿四扇玻璃在室内形成散射光。 */
+const moon = new THREE.Vector3(-3.4, -4.7, 11)
 
-const SHAFT_VERT = /* glsl */ `
+function windowRays() {
+  const vertices: number[] = []
+  const uv: number[] = []
+  const coverage: number[] = []
+  const indices: number[] = []
+  const height = 2.98
+  const floor = moon.clone().multiplyScalar(height / -moon.y)
+  for (const { anchor, end, bundle } of panels) {
+    const mid = anchor < 0 ? -2.75 : 2.15
+    const limits = [anchor, mid, end]
+    for (let pane = 0; pane < 2; pane++) {
+      const k = vertices.length / 3
+      for (const t of [0, 1]) {
+        for (const edge of [0, 1]) {
+          const x = limits[pane + edge]
+          vertices.push(x + floor.x * t, height * (1 - t), -3.40 + floor.z * t)
+          uv.push(edge, t)
+          // 保留每束光在窗上的入射位置，使展开的窗纱依次盖住各束光。
+          coverage.push(Math.abs(x - anchor), bundle, Math.abs(end - anchor))
+        }
+      }
+      indices.push(k, k + 2, k + 1, k + 1, k + 2, k + 3)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  geo.setAttribute('coverage', new THREE.Float32BufferAttribute(coverage, 3))
+  geo.setIndex(indices)
+  return geo
+}
+
+const vertex = /* glsl */ `
+  attribute vec3 coverage;
+  uniform float drawn;
   varying vec2 vUv;
+  varying float aperture;
+  varying float worldX;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    aperture = coverage.x - mix(coverage.y, coverage.z, drawn);
+    worldX = position.x;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
   }
 `
 
-const SHAFT_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform float uSeed;
-  uniform float uOpacity;
+const fragment = /* glsl */ `
+  uniform float time;
+  uniform float opacity;
   varying vec2 vUv;
+  varying float aperture;
+  varying float worldX;
   void main() {
-    float edge = smoothstep(0.0, 0.38, vUv.x) * smoothstep(1.0, 0.62, vUv.x);
-    float along = smoothstep(0.0, 0.1, vUv.y) * pow(1.0 - vUv.y, 1.3);
-    float shimmer = 0.72 + 0.28 * sin(uTime * 0.45 + uSeed + vUv.x * 5.0);
-    float a = edge * along * shimmer * uOpacity;
-    gl_FragColor = vec4(vec3(0.6, 0.73, 1.0), a);
+    float edge = smoothstep(.015, .36, min(vUv.x, 1. - vUv.x));
+    float along = smoothstep(.0, .14, vUv.y) * pow(1. - vUv.y, 1.4);
+    float shimmer = .82 + .18 * sin(time * .45 + worldX * 6.);
+    float sheer = .29 + .71 * smoothstep(-.085, .085, aperture);
+    float wall = 1. - smoothstep(3.65, 3.95, abs(worldX));
+    gl_FragColor = vec4(vec3(.6, .73, 1.), edge * along * shimmer * sheer * wall * opacity);
   }
 `
 
-/** 丁达尔窗光光束：柔和半透明的体积光锥，从落地窗斜洒进客厅 */
 export function LightShafts() {
-  const materials = useRef<THREE.ShaderMaterial[]>([])
-
-  const shafts = useMemo(() => {
-    const panes = [0.8, 1.6, 2.4, 3.2]
-    const width = 0.7
-    const z = -3.46
-    return panes.map((x, i) => {
-      const top = new THREE.Vector3(x, 2.85, z)
-      const toFloor = (p: THREE.Vector3) => p.clone().addScaledVector(MOON_DIR, p.y / -MOON_DIR.y)
-      const a = new THREE.Vector3(x - width / 2, top.y, z)
-      const b = new THREE.Vector3(x + width / 2, top.y, z)
-      const a2 = toFloor(a)
-      const b2 = toFloor(b)
-      const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.Float32BufferAttribute([a.x, a.y, a.z, b.x, b.y, b.z, a2.x, a2.y, a2.z, b2.x, b2.y, b2.z], 3))
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))
-      geo.setIndex([0, 2, 1, 1, 2, 3])
-      return { geo, uniforms: { uTime: { value: 0 }, uSeed: { value: i * 1.7 }, uOpacity: { value: 0.13 } } }
-    })
-  }, [])
-
+  const geometry = useMemo(windowRays, [])
+  const progress = useCurtainProgress()
+  const material = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: vertex, fragmentShader: fragment,
+    uniforms: { time: { value: 0 }, drawn: { value: 0 }, opacity: { value: 0.105 } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    forceSinglePass: true, blending: THREE.AdditiveBlending,
+  }), [])
   useFrame(({ clock }) => {
-    const t = clock.getElapsedTime()
-    const opacity = 0.13 * (1 - 0.85 * galaxyMorph.value)
-    materials.current.forEach((mat) => {
-      if (!mat) return
-      mat.uniforms.uTime.value = t
-      mat.uniforms.uOpacity.value = opacity
-    })
+    material.uniforms.time.value = clock.elapsedTime
+    material.uniforms.drawn.value = progress.current
+    material.uniforms.opacity.value = 0.105 * (1 - THREE.MathUtils.smoothstep(galaxyMorph.value, 0.1, 0.68))
   })
-
-  return (
-    <group>
-      {shafts.map((shaft, i) => (
-        <mesh key={i} geometry={shaft.geo} renderOrder={5}>
-          <shaderMaterial
-            ref={(mat) => {
-              if (mat) materials.current[i] = mat
-            }}
-            vertexShader={SHAFT_VERT}
-            fragmentShader={SHAFT_FRAG}
-            uniforms={shaft.uniforms}
-            transparent
-            depthWrite={false}
-            side={THREE.DoubleSide}
-            blending={THREE.AdditiveBlending}
-          />
-        </mesh>
-      ))}
-    </group>
-  )
+  return <mesh geometry={geometry} material={material} renderOrder={5} />
 }

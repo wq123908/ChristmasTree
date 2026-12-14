@@ -21,103 +21,69 @@ function finalize(
   }
 }
 
-/** 暖色橡木长条地板：木纹、拼缝、轻微色差 */
-export function createWoodFloorTextures(repeat: [number, number] = [3, 3]): PBRSet {
-  const size = 1024
-  const rows = 8
-  const rowH = size / rows
-  const rng = createRng(20251204)
-  const c = makeCanvas(size, size)
-  const r = makeCanvas(size, size)
-  const b = makeCanvas(size, size)
-
-  c.ctx.fillStyle = '#b58758'
-  c.ctx.fillRect(0, 0, size, size)
-  r.ctx.fillStyle = gray(0.5)
-  r.ctx.fillRect(0, 0, size, size)
-  b.ctx.fillStyle = gray(0.55)
-  b.ctx.fillRect(0, 0, size, size)
-
-  for (let row = 0; row < rows; row++) {
-    const y = row * rowH
-    const joints = [rng() * size, (rng() * size + size * 0.45) % size].sort((p, q) => p - q)
-    const segments = [
-      [0, joints[0]],
-      [joints[0], joints[1]],
-      [joints[1], size],
-    ] as const
-
-    for (const [x0, x1] of segments) {
-      const hue = 29 + (rng() - 0.5) * 6
-      const sat = 24 + (rng() - 0.5) * 8
-      const light = 56 + (rng() - 0.5) * 10
-      c.ctx.fillStyle = `hsl(${hue}, ${sat}%, ${light}%)`
-      c.ctx.fillRect(x0, y, x1 - x0, rowH)
-      r.ctx.fillStyle = gray(0.42 + rng() * 0.16)
-      r.ctx.fillRect(x0, y, x1 - x0, rowH)
-
-      // 木纹：沿木板方向的细长波纹
-      const lines = 26
-      for (let i = 0; i < lines; i++) {
-        const ly = y + rng() * rowH
-        const amp = 1.5 + rng() * 4
-        const freq = 0.004 + rng() * 0.008
-        const phase = rng() * Math.PI * 2
-        const alpha = 0.05 + rng() * 0.12
-        c.ctx.strokeStyle = `rgba(72, 42, 18, ${alpha})`
-        c.ctx.lineWidth = 0.6 + rng() * 1.4
-        b.ctx.strokeStyle = `rgba(0, 0, 0, ${alpha * 0.8})`
-        b.ctx.lineWidth = c.ctx.lineWidth
-        c.ctx.beginPath()
-        b.ctx.beginPath()
-        for (let x = x0; x <= x1; x += 16) {
-          const yy = ly + Math.sin(x * freq + phase) * amp
-          if (x === x0) {
-            c.ctx.moveTo(x, yy)
-            b.ctx.moveTo(x, yy)
-          } else {
-            c.ctx.lineTo(x, yy)
-            b.ctx.lineTo(x, yy)
-          }
-        }
-        c.ctx.stroke()
-        b.ctx.stroke()
+/**
+ * 轴切白橡木。每块长板的导管、年轮和髓射线分别取样，三张图共用木纹坐标。
+ * 通缝位于相邻板的不同位置，贴图左右接缝落在同一块长板内。
+ */
+function timber(size: number, rows: number, repeat: [number, number], seed: number) {
+  const parquet = rows > 1
+  const width = parquet ? size*2 : size
+  const height = size
+  const maps = Array.from({ length: 3 }, () => makeCanvas(width, height))
+  const images = maps.map(({ctx}) => ctx.createImageData(width, height))
+  const [color, rough, bump] = images.map((img) => img.data)
+  const rng = createRng(seed)
+  const rowHeight = height/rows
+  const grain = new Float32Array(2048)
+  for (let i=0;i<grain.length;i++) grain[i] = rng() - 0.5
+  for (let row=0;row<rows;row++) {
+    const offset = Math.floor(width*(row*0.37+0.09*rng()))
+    const phase = rng()*Math.PI*2
+    const cast = [rng()*13-6, rng()*14-7, rng()*16-8]
+    const core = rowHeight*(0.22+0.51*rng())
+    const wide = parquet ? 1 : 0.28
+    for (let x=0;x<width;x++) {
+      const u = x/width*Math.PI*2
+      const bend = Math.sin(2*u+phase)*1.6 + Math.cos(3*u-phase)*1.3 + Math.sin(7*u)*0.48
+      const wave = Math.cos(u+phase)
+      const joint = parquet ? ((x+offset)%width)*3/width : 0.5
+      const edge = Math.min(joint%1,1-joint%1)*width/3
+      const tone = parquet ? cast[Math.floor(joint)] : 0
+      for (let j=0;j<rowHeight;j++) {
+        const y = row*rowHeight+j
+        const idx = (y*width+x)*4
+        const along = (j-core)*wide
+        const swirl = (1+wave)*39 / (3.5+Math.abs(along))
+        const fiber = along + bend + swirl + grain[(x*5+y*351)&2047]*0.44
+        const cut = Math.abs(Math.sin(fiber*0.48 + 0.27*wave))
+        const streak = grain[(Math.floor(fiber*2.4)+row*87)&2047]
+        const pores = grain[(x*79+y*163+Math.floor(fiber*3.2))&2047]
+        const ring = Math.max(0,1-5*cut)
+        const detail = streak*13+pores*8-ring*11 - (pores>0.44 ? 13 : 0)
+        const gap = parquet ? Math.max(0,1-Math.min(edge,j)*0.9) : 0
+        const light = tone+detail - gap*52+wave*1.7
+        color[idx] = (parquet ? 179 : 222)+light
+        color[idx+1] = (parquet ? 143 : 213)+light
+        color[idx+2] = (parquet ? 111 : 201)+light*0.89
+        rough[idx] = rough[idx+1] = rough[idx+2] = 136 - detail*1.35 + gap*61 + tone
+        bump[idx] = bump[idx+1] = bump[idx+2] = 158 + detail*1.9-gap*112
+        color[idx+3] = rough[idx+3] = bump[idx+3] = 255
       }
-
-      // 偶尔出现的木节
-      if (rng() < 0.35) {
-        const kx = x0 + (x1 - x0) * (0.2 + rng() * 0.6)
-        const ky = y + rowH * (0.3 + rng() * 0.4)
-        const grad = c.ctx.createRadialGradient(kx, ky, 1, kx, ky, 16)
-        grad.addColorStop(0, 'rgba(60, 34, 16, 0.55)')
-        grad.addColorStop(1, 'rgba(60, 34, 16, 0)')
-        c.ctx.fillStyle = grad
-        c.ctx.beginPath()
-        c.ctx.ellipse(kx, ky, 22, 9, 0, 0, Math.PI * 2)
-        c.ctx.fill()
-      }
-
-      // 端头拼缝
-      c.ctx.fillStyle = 'rgba(48, 28, 12, 0.75)'
-      c.ctx.fillRect(x1 - 1.5, y, 3, rowH)
-      b.ctx.fillStyle = gray(0.12)
-      b.ctx.fillRect(x1 - 1.5, y, 3, rowH)
-      r.ctx.fillStyle = gray(0.9)
-      r.ctx.fillRect(x1 - 1.5, y, 3, rowH)
     }
-
-    // 行间拼缝
-    c.ctx.fillStyle = 'rgba(46, 26, 12, 0.8)'
-    c.ctx.fillRect(0, y, size, 3)
-    b.ctx.fillStyle = gray(0.1)
-    b.ctx.fillRect(0, y, size, 3)
-    r.ctx.fillStyle = gray(0.92)
-    r.ctx.fillRect(0, y, size, 3)
   }
+  maps.forEach(({ctx},i) => ctx.putImageData(images[i],0,0))
+  const result = finalize(maps[0].canvas,maps[1].canvas,maps[2].canvas,repeat)
+  if (parquet) {
+    for (const map of Object.values(result)) {
+      map.rotation = Math.PI/2
+      map.repeat.x *= 0.5
+    }
+  }
+  return result
+}
 
-  addGrain(c.ctx, size, size, 10, 11)
-  addGrain(r.ctx, size, size, 22, 12)
-  return finalize(c.canvas, r.canvas, b.canvas, repeat)
+export function createWoodFloorTextures(repeat: [number, number] = [1,1]): PBRSet {
+  return timber(1024, 16, repeat, 20191225)
 }
 
 /** 奶白墙漆：中性亮度贴图，颜色由材质 color 决定，带细腻滚筒肌理 */
@@ -154,43 +120,7 @@ export function createWallPaintTextures(repeat: [number, number] = [4, 2]): PBRS
 
 /** 通用木纹（家具、门、窗框）：中性偏暖，颜色由材质 color 决定 */
 export function createWoodTextures(repeat: [number, number] = [1, 1], seed = 5): PBRSet {
-  const size = 512
-  const rng = createRng(seed)
-  const c = makeCanvas(size, size)
-  const r = makeCanvas(size, size)
-  const b = makeCanvas(size, size)
-  c.ctx.fillStyle = '#d9d2c8'
-  c.ctx.fillRect(0, 0, size, size)
-  r.ctx.fillStyle = gray(0.48)
-  r.ctx.fillRect(0, 0, size, size)
-  b.ctx.fillStyle = gray(0.5)
-  b.ctx.fillRect(0, 0, size, size)
-
-  for (let i = 0; i < 150; i++) {
-    const y = rng() * size
-    const amp = 2 + rng() * 7
-    const freq = 0.005 + rng() * 0.012
-    const phase = rng() * Math.PI * 2
-    const alpha = 0.05 + rng() * 0.16
-    const width = 0.6 + rng() * 2.2
-    for (const [ctx, style] of [
-      [c.ctx, `rgba(96, 70, 48, ${alpha})`],
-      [b.ctx, `rgba(0, 0, 0, ${alpha * 0.7})`],
-      [r.ctx, `rgba(255, 255, 255, ${alpha * 0.5})`],
-    ] as const) {
-      ctx.strokeStyle = style
-      ctx.lineWidth = width
-      ctx.beginPath()
-      for (let x = 0; x <= size; x += 12) {
-        const yy = y + Math.sin(x * freq + phase) * amp
-        if (x === 0) ctx.moveTo(x, yy)
-        else ctx.lineTo(x, yy)
-      }
-      ctx.stroke()
-    }
-  }
-  addGrain(c.ctx, size, size, 8, seed + 1)
-  return finalize(c.canvas, r.canvas, b.canvas, repeat)
+  return timber(512, 1, repeat, seed)
 }
 
 /** 针织毛线肌理（毛毯、抱枕、地毯）：中性亮度，颜色由材质 color 决定 */
@@ -231,44 +161,6 @@ export function createKnitTextures(repeat: [number, number] = [4, 4]): PBRSet {
   drawStitch(b.ctx, 'rgba(255, 255, 255, 0.9)', 6)
   addGrain(c.ctx, size, size, 10, 21)
   addGrain(b.ctx, size, size, 18, 22)
-  return finalize(c.canvas, r.canvas, b.canvas, repeat)
-}
-
-/** 壁炉红砖：砖块色差 + 灰缝 */
-export function createBrickTextures(repeat: [number, number] = [2, 2]): PBRSet {
-  const size = 512
-  const rows = 10
-  const cols = 4
-  const bh = size / rows
-  const bw = size / cols
-  const rng = createRng(88)
-  const c = makeCanvas(size, size)
-  const r = makeCanvas(size, size)
-  const b = makeCanvas(size, size)
-  c.ctx.fillStyle = '#b9ab99'
-  c.ctx.fillRect(0, 0, size, size)
-  r.ctx.fillStyle = gray(0.95)
-  r.ctx.fillRect(0, 0, size, size)
-  b.ctx.fillStyle = gray(0.2)
-  b.ctx.fillRect(0, 0, size, size)
-
-  for (let row = 0; row < rows; row++) {
-    const offset = row % 2 === 0 ? 0 : bw / 2
-    for (let col = -1; col <= cols; col++) {
-      const x = col * bw + offset
-      const y = row * bh
-      const hue = 14 + rng() * 10
-      const light = 36 + rng() * 14
-      c.ctx.fillStyle = `hsl(${hue}, ${34 + rng() * 14}%, ${light}%)`
-      c.ctx.fillRect(x + 3, y + 3, bw - 6, bh - 6)
-      r.ctx.fillStyle = gray(0.72 + rng() * 0.18)
-      r.ctx.fillRect(x + 3, y + 3, bw - 6, bh - 6)
-      b.ctx.fillStyle = gray(0.62 + rng() * 0.25)
-      b.ctx.fillRect(x + 3, y + 3, bw - 6, bh - 6)
-    }
-  }
-  addGrain(c.ctx, size, size, 26, 31)
-  addGrain(b.ctx, size, size, 40, 32)
   return finalize(c.canvas, r.canvas, b.canvas, repeat)
 }
 
@@ -338,67 +230,4 @@ export function createPaperTextures(repeat: [number, number] = [1, 1]): PBRSet {
   }
   addGrain(b.ctx, size, size, 20, 62)
   return finalize(c.canvas, r.canvas, b.canvas, repeat)
-}
-
-/** 圆形厚织绒地毯：同心编织环 + 藏青宽带 + 香槟金菱形纹 + 暗红边 */
-export function createRoundRugTextures(): PBRSet {
-  const size = 512
-  const c = makeCanvas(size, size)
-  const r = makeCanvas(size, size)
-  const b = makeCanvas(size, size)
-  const cx = size / 2
-
-  c.ctx.fillStyle = '#cfc3ad'
-  c.ctx.fillRect(0, 0, size, size)
-  r.ctx.fillStyle = gray(0.96)
-  r.ctx.fillRect(0, 0, size, size)
-  b.ctx.fillStyle = gray(0.5)
-  b.ctx.fillRect(0, 0, size, size)
-
-  const ring = (ctx: CanvasRenderingContext2D, radius: number, width: number, style: string) => {
-    ctx.strokeStyle = style
-    ctx.lineWidth = width
-    ctx.beginPath()
-    ctx.arc(cx, cx, radius, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-
-  ring(c.ctx, 248, 16, '#4f1b20')
-  ring(c.ctx, 230, 4, '#b08d5a')
-  ring(c.ctx, 168, 112, '#18233c')
-  ring(c.ctx, 108, 4, '#b08d5a')
-  ring(c.ctx, 60, 10, '#4f1b20')
-  ring(c.ctx, 26, 4, '#b08d5a')
-
-  // 藏青宽带上的香槟金菱形纹
-  for (let i = 0; i < 28; i++) {
-    const a = (i / 28) * Math.PI * 2
-    const x = cx + Math.cos(a) * 168
-    const y = cx + Math.sin(a) * 168
-    c.ctx.save()
-    c.ctx.translate(x, y)
-    c.ctx.rotate(a + Math.PI / 2)
-    c.ctx.fillStyle = i % 2 === 0 ? 'rgba(176, 141, 90, 0.9)' : 'rgba(207, 195, 173, 0.85)'
-    c.ctx.beginPath()
-    c.ctx.moveTo(0, -16)
-    c.ctx.lineTo(11, 0)
-    c.ctx.lineTo(0, 16)
-    c.ctx.lineTo(-11, 0)
-    c.ctx.closePath()
-    c.ctx.fill()
-    c.ctx.restore()
-  }
-
-  // 同心编织纹理（颜色与凹凸）
-  for (let radius = 6; radius < 254; radius += 3) {
-    ring(c.ctx, radius, 1, 'rgba(0, 0, 0, 0.07)')
-    ring(b.ctx, radius, 1.4, 'rgba(255, 255, 255, 0.35)')
-    ring(r.ctx, radius, 1, 'rgba(0, 0, 0, 0.06)')
-  }
-  ring(b.ctx, 248, 16, gray(0.75))
-  ring(b.ctx, 168, 112, gray(0.62))
-
-  addGrain(c.ctx, size, size, 12, 81)
-  addGrain(b.ctx, size, size, 20, 82)
-  return finalize(c.canvas, r.canvas, b.canvas, [1, 1])
 }

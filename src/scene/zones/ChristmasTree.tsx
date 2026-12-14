@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Sparkles } from '@react-three/drei'
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { memories, treeMemories } from '../../data/memories'
 import { SPOTS } from '../../data/spots'
 import { useInteractionStore } from '../../store/useInteractionStore'
@@ -13,9 +15,11 @@ import { getGlowTexture, getStarburstTexture } from '../assets'
 import { galaxyMorph } from '../galaxyState'
 import { InteractiveSpot } from '../InteractiveSpot'
 import { TREE } from '../layout'
+import { boughGeometry, firSpray, ribbonGeometry } from '../fir'
+import { arrival, bulbPower } from '../arrival'
+import { treeSkirt } from '../treeSkirt'
 import { getMaterials } from '../materials'
 import { FOLIAGE, radiusAt, Y_BASE } from '../treeShape'
-import { WBox } from '../WBox'
 
 type GiftSpec = {
   pos: [number, number, number]
@@ -25,27 +29,7 @@ type GiftSpec = {
   ribbon: THREE.Material
 }
 
-function createBoughGeometry() {
-  const geo = new THREE.ConeGeometry(0.2, 1, 7, 4)
-  geo.translate(0, 0.5, 0)
-  geo.rotateZ(-Math.PI / 2)
-  geo.scale(1, 0.55, 1)
-  const rng = createRng(66)
-  const pos = geo.attributes.position
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i)
-    if (x < 0.02) continue
-    pos.setXYZ(
-      i,
-      x + (rng() - 0.5) * 0.05,
-      pos.getY(i) + (rng() - 0.5) * 0.05 - x * x * 0.08,
-      pos.getZ(i) + (rng() - 0.5) * 0.05,
-    )
-  }
-  geo.computeVertexNormals()
-  return geo
-}
-
+const branchCount = (level: number) => Math.round(22 - (level/15)*15)
 function createStarGeometry() {
   const shape = new THREE.Shape()
   const outer = 0.13
@@ -64,30 +48,58 @@ function createStarGeometry() {
   return geo
 }
 
-function GiftBox({ gift, shake }: { gift: GiftSpec; shake?: React.MutableRefObject<number> }) {
+/** 有搭边的盒盖、缎带的回折及压在中间的结。每盒只绘制两种实体材质。 */
+function wrappedGift([w, h, d]: GiftSpec['size']) {
+  const lid = h * 0.2
+  const band = w * 0.095
+  const paper = mergeGeometries([
+    new RoundedBoxGeometry(w, h - lid, d, 1, 0.004).translate(0, (h - lid) / 2, 0),
+    new RoundedBoxGeometry(w + 0.008, lid, d + 0.008, 1, 0.004).translate(0, h - lid / 2, 0),
+  ])
+  const shape = new THREE.Shape()
+  shape.moveTo(0, 0)
+  shape.bezierCurveTo(0.21, 0.25, 0.37, -0.038, 0, -0.012)
+  shape.bezierCurveTo(0.34, -0.027, 0.21, 0.218, 0, 0)
+  const loop = new THREE.ExtrudeGeometry(shape, { depth: 0.095, bevelEnabled: false, curveSegments: 14 })
+    .translate(0, 0, -0.0475).scale(w, w, w)
+  const ribbon = mergeGeometries([
+    new RoundedBoxGeometry(w+0.011, h+0.003, band, 1, 0.005).translate(0, h/2, 0),
+    new RoundedBoxGeometry(band, h+0.005, d+0.011, 1, 0.005).translate(0, h/2, 0),
+    loop.clone().rotateY(0.37).translate(0, h+0.009, 0),
+    loop.rotateY(Math.PI+0.28).translate(0, h+0.01, 0),
+    new RoundedBoxGeometry(band, band * 0.72, band * 1.2, 2, 0.008).rotateY(0.34).translate(0, h+0.014, 0),
+  ])
+  return { paper, ribbon }
+}
+
+function GiftBox({ gift, onSelect }: { gift: GiftSpec; onSelect: () => void }) {
   const group = useRef<THREE.Group>(null)
-  useFrame(({ clock }) => {
-    if (!shake || !group.current) return
-    const start = shake.current
-    if (start < 0) return
-    const t = clock.getElapsedTime() - start
-    if (t > 0.9) {
+  const { paper, ribbon } = useMemo(() => wrappedGift(gift.size), [gift.size])
+  const shake = useRef(-1)
+  useFrame((_, delta) => {
+    if (!group.current || shake.current < 0) return
+    const t = (shake.current += delta)
+    if (t > 0.45) {
       group.current.rotation.z = 0
       group.current.position.y = gift.pos[1]
       shake.current = -1
       return
     }
-    const k = 1 - t / 0.9
+    const k = 1 - t / 0.45
     group.current.rotation.z = Math.sin(t * 26) * 0.16 * k
     group.current.position.y = gift.pos[1] + Math.abs(Math.sin(t * 13)) * 0.05 * k
   })
   return (
-    <group ref={group} position={gift.pos} rotation={[0, gift.rot, 0]}>
-      <WBox size={gift.size} position={[0, gift.size[1] / 2 + 0.024, 0]} material={gift.box} cast />
-      <WBox size={[gift.size[0] + 0.006, gift.size[1] + 0.006, 0.014]} position={[0, gift.size[1] / 2 + 0.024, 0]} material={gift.ribbon} />
-      <WBox size={[0.014, gift.size[1] + 0.006, gift.size[2] + 0.006]} position={[0, gift.size[1] / 2 + 0.024, 0]} material={gift.ribbon} />
-      <WBox size={[0.05, 0.02, 0.02]} position={[-0.022, gift.size[1] + 0.036, 0]} rotation={[0, 0, 0.35]} material={gift.ribbon} />
-      <WBox size={[0.05, 0.02, 0.02]} position={[0.022, gift.size[1] + 0.036, 0]} rotation={[0, 0, -0.35]} material={gift.ribbon} />
+    <group ref={group} position={gift.pos} rotation={[0, gift.rot, 0]} userData={{ onSelect: () => {
+      shake.current = 0
+      onSelect()
+    } }}>
+      <mesh position={[0, gift.size[1] / 2 + 0.025, 0]}>
+        <boxGeometry args={[gift.size[0] + 0.06, gift.size[1] + 0.05, gift.size[2] + 0.06]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <mesh geometry={paper} position-y={0.024} material={gift.box} castShadow receiveShadow />
+      <mesh geometry={ribbon} position-y={0.024} material={gift.ribbon} receiveShadow />
     </group>
   )
 }
@@ -122,7 +134,27 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-const LIGHT_INTENSITY = [1.1, 1.9, 2.8, 1.4]
+const LIGHT_INTENSITY = [0.8, 1.1, 0.95, 0.55]
+
+/** 四盏灯跟房间同时停止绘制，避免树淡出时临时重新编译全屋材质。 */
+export function TreeLights() {
+  const lights = useRef<(THREE.PointLight | null)[]>([])
+  useFrame(() => {
+    const opacity = 1 - smooth(0.12, 0.7, galaxyMorph.value)
+    lights.current.forEach((light, i) => {
+      if (!light) return
+      const power = i === 3 ? arrival.star : bulbPower(0.12 + i * 0.315)
+      light.intensity = LIGHT_INTENSITY[i] * opacity * power
+    })
+  })
+  return <group position={[TREE.x, 0, TREE.z]}>
+    {[0.85, 1.55, 2.25, Y_BASE + FOLIAGE + 0.16].map((y, i) =>
+      <pointLight key={y} ref={(node) => { lights.current[i] = node }}
+        position={[0, y, 0]} color={['#ffb060', '#ffb060', '#ffbe78', '#e8c98a'][i]}
+        intensity={0} distance={[3.2, 3.6, 4.2, 4.5][i]} decay={2} />
+    )}
+  </group>
+}
 
 /** 客厅中央的圣诞树（星河之核）：蓬松松枝、闪烁串灯、彩球、拍立得、礼盒与树顶星 */
 export function ChristmasTree() {
@@ -130,7 +162,6 @@ export function ChristmasTree() {
   const glow = getGlowTexture()
   const starburst = getStarburstTexture()
   const openModal = useInteractionStore((s) => s.openModal)
-  const discover = useInteractionStore((s) => s.discover)
   const setSpotHidden = useInteractionStore((s) => s.setSpotHidden)
   const isGalaxyMode = useSceneStore((s) => s.isGalaxyMode)
   const toggleGalaxy = useSceneStore((s) => s.toggleGalaxy)
@@ -138,13 +169,16 @@ export function ChristmasTree() {
   const boughs = useRef<THREE.InstancedMesh>(null)
   const bulbs = useRef<THREE.InstancedMesh>(null)
   const ornaments = useRef<THREE.InstancedMesh>(null)
+  const crowns = useRef<THREE.InstancedMesh>(null)
   const snowCap = useRef<THREE.InstancedMesh>(null)
   const glitterMaterial = useRef<THREE.ShaderMaterial>(null)
-  const clockTime = useRef(0)
-  const giftShake = useRef(-1)
-  const lightRefs = useRef<(THREE.PointLight | null)[]>([])
+  const giftTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (giftTimer.current !== null) window.clearTimeout(giftTimer.current)
+  }, [])
 
-  const boughGeo = useMemo(createBoughGeometry, [])
+  const boughGeo = useMemo(boughGeometry, [])
+  const garland = useMemo(() => ribbonGeometry(radiusAt,Y_BASE,FOLIAGE),[])
   const starGeo = useMemo(createStarGeometry, [])
 
   // 树自己的材质（不与房间共享），星河展开时整体渐隐
@@ -154,10 +188,21 @@ export function ChristmasTree() {
       mat.transparent = true
       return mat
     }
-    const pine = clone(m.pine)
+    const pine = new THREE.MeshStandardMaterial({
+      map: firSpray(), side: THREE.DoubleSide, transparent: true, alphaTest: 0.32,
+      roughness: 0.87, emissiveMap: firSpray(), emissive: '#a6c395', emissiveIntensity: 0.13,
+    })
+    pine.forceSinglePass = true
+    const ribbon = new THREE.MeshStandardMaterial({
+      color: '#c39661', side: THREE.DoubleSide, metalness: 0.56, roughness: 0.41, transparent: true,
+      envMapIntensity: 0.95,
+    })
+    ribbon.forceSinglePass = true
+    const wire = new THREE.MeshStandardMaterial({ color: '#534836', transparent: true, roughness: 0.48, metalness: 0.35 })
     const pineDark = clone(m.pine)
     pineDark.color = new THREE.Color('#5d7a66')
     const knitCream = clone(m.knitCream)
+    knitCream.vertexColors = true
     const woodDark = clone(m.woodDark)
     const gold = clone(m.gold)
     const ornament = new THREE.MeshPhysicalMaterial({
@@ -170,7 +215,7 @@ export function ChristmasTree() {
       transparent: true,
     })
     const bulb = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true })
-    const card = new THREE.MeshStandardMaterial({ color: '#fbf7ef', roughness: 0.8, side: THREE.DoubleSide, transparent: true })
+    const card = new THREE.MeshStandardMaterial({ color: '#fbf7ef', roughness: 0.8, transparent: true })
     const string = new THREE.MeshBasicMaterial({ color: '#d8c9a8', transparent: true })
     const snow = new THREE.MeshStandardMaterial({ color: '#dfe8fb', roughness: 0.95, emissive: '#2a3660', emissiveIntensity: 0.25, transparent: true })
     const star = new THREE.MeshStandardMaterial({ color: '#f6e6c8', emissive: '#e8c98a', emissiveIntensity: 0.95, roughness: 0.25, metalness: 0.7, transparent: true })
@@ -181,11 +226,13 @@ export function ChristmasTree() {
       cream: new THREE.MeshStandardMaterial({ color: '#cfc2aa', roughness: 0.92, transparent: true }),
     }
     const polaroids = treeMemories.map((memory) => new THREE.MeshStandardMaterial({ map: getMemoryTexture(memory, 1), roughness: 0.7, transparent: true }))
-    return { pine, pineDark, knitCream, woodDark, gold, ornament, bulb, card, string, snow, star, velvet, polaroids }
+    return { pine, ribbon, wire, pineDark, knitCream, woodDark, gold, ornament, bulb, card, string, snow, star, velvet, polaroids }
   }, [m])
   const fadeMaterials = useMemo(
     () => [
       mats.pine,
+      mats.ribbon,
+      mats.wire,
       mats.pineDark,
       mats.knitCream,
       mats.woodDark,
@@ -223,7 +270,7 @@ export function ChristmasTree() {
   // 松枝实例
   const boughCount = useMemo(() => {
     let total = 0
-    for (let t = 0; t < 16; t++) total += Math.round(44 - (t / 15) * 30)
+    for (let t = 0; t < 16; t++) total += branchCount(t)
     return total * 3
   }, [])
 
@@ -247,7 +294,7 @@ export function ChristmasTree() {
       dummy.scale.set(length, width, width)
       dummy.updateMatrix()
       mesh.setMatrixAt(index, dummy.matrix)
-      const l = 0.5 + rng() * 0.5
+      const l = 0.68 + rng() * 0.54
       color.setRGB(l * 0.96, l, l * 0.94)
       mesh.setColorAt(index, color)
       index++
@@ -255,15 +302,15 @@ export function ChristmasTree() {
 
     for (let t = 0; t < 16; t++) {
       const f = t / 15
-      const count = Math.round(44 - f * 30)
+      const count = branchCount(t)
       const y = Y_BASE + f * FOLIAGE
       const r = radiusAt(f)
       for (let i = 0; i < count; i++) {
         const angle = (i / count) * Math.PI * 2 + t * 0.9 + (rng() - 0.5) * 0.24
-        const droop = 0.5 - f * 0.38 + (rng() - 0.5) * 0.12
-        const length = r * (0.95 + rng() * 0.2)
-        const width = 0.92 - f * 0.42
-        const origin = new THREE.Vector3(Math.cos(angle) * 0.03, y, Math.sin(angle) * 0.03)
+        const droop = 0.145 - f * 0.36 + (rng() - 0.5) * 0.19
+        const length = r * (0.92 + rng() * 0.14)
+        const width = (1 - f * 0.74)*(0.84+rng()*0.24)
+        const origin = new THREE.Vector3(Math.cos(angle) * 0.03, y+(rng()-0.5)*0.076, Math.sin(angle) * 0.03)
         place(angle, droop, length, width, origin)
         // 每根主枝再分出两根小枝，让树冠更蓬松
         const mid = new THREE.Vector3(
@@ -271,8 +318,8 @@ export function ChristmasTree() {
           origin.y - Math.sin(droop) * length * 0.45,
           origin.z + Math.sin(angle) * length * 0.45,
         )
-        place(angle + 0.55, droop + 0.18, length * 0.55, width * 0.8, mid)
-        place(angle - 0.55, droop + 0.18, length * 0.55, width * 0.8, mid)
+        place(angle + 0.55, droop - 0.08, length * 0.58, width * 0.7, mid)
+        place(angle - 0.55, droop - 0.08, length * 0.58, width * 0.7, mid)
       }
     }
     mesh.instanceMatrix.needsUpdate = true
@@ -307,12 +354,17 @@ export function ChristmasTree() {
     return list
   }, [])
 
+  const cable = useMemo(() => {
+    const points=bulbData.map(({position})=>new THREE.Vector3(...position))
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 560, 0.0024, 4, false)
+  },[bulbData])
+
   const ornamentData = useMemo(() => {
     const rng = createRng(91)
     const palette = ['#c8202a', '#e9b54b', '#f4e4c4', '#d7dce3', '#b3202a', '#f0cf7d']
     return Array.from({ length: 54 }, () => {
       const f = 0.03 + rng() * 0.87
-      const r = radiusAt(f) - 0.03
+      const r = radiusAt(f) + 0.023
       const a = rng() * Math.PI * 2
       return {
         position: [Math.cos(a) * r, Y_BASE + f * FOLIAGE - 0.03, Math.sin(a) * r] as [number, number, number],
@@ -381,6 +433,16 @@ export function ChristmasTree() {
       ornaments.current.instanceMatrix.needsUpdate = true
       if (ornaments.current.instanceColor) ornaments.current.instanceColor.needsUpdate = true
     }
+    if (crowns.current) {
+      ornamentData.forEach((o, i) => {
+        dummy.position.set(...o.position)
+        dummy.position.y += o.size + 0.005
+        dummy.scale.setScalar(o.size / 0.05)
+        dummy.updateMatrix()
+        crowns.current!.setMatrixAt(i, dummy.matrix)
+      })
+      crowns.current.instanceMatrix.needsUpdate = true
+    }
     if (snowCap.current) {
       snowCapData.forEach((cap, i) => {
         dummy.position.set(...cap.position)
@@ -393,34 +455,34 @@ export function ChristmasTree() {
   }, [bulbData, ornamentData, snowCapData])
 
   const twinkleColor = useMemo(() => new THREE.Color(), [])
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime()
-    clockTime.current = t
+  useFrame(({ clock, viewport }) => {
+    const t = clock.elapsedTime
     const morph = galaxyMorph.value
     // 星河展开时实体树渐隐；凝聚回树时伴随一道香槟金微光重新凝实
     const opacity = 1 - smooth(0.12, 0.7, morph)
     for (const mat of fadeMaterials) mat.opacity = opacity
+    mats.pine.alphaTest = Math.max(0.001, opacity*0.32)
     if (root.current) root.current.visible = opacity > 0.004
     glintMaterial.opacity = Math.sin(morph * Math.PI) * 0.55
-    starburstMaterial.opacity = 0.95 * opacity
-    starGlowMaterial.opacity = 0.5 * opacity
-    lightRefs.current.forEach((light, i) => {
-      if (light) light.intensity = LIGHT_INTENSITY[i] * opacity
-    })
+    starburstMaterial.opacity = 0.95 * opacity * arrival.star
+    starGlowMaterial.opacity = 0.5 * opacity * arrival.star
     if (opacity <= 0.004) return
 
     if (bulbs.current) {
       bulbData.forEach((b, i) => {
-        const k = 0.55 + 0.45 * Math.sin(t * b.speed + b.phase)
-        twinkleColor.setRGB(b.base[0] * 2.8 * k, b.base[1] * 2.8 * k, b.base[2] * 2.8 * k)
+        const power = arrival.tree === 1 ? 1 : bulbPower(i / (bulbData.length - 1))
+        const shimmer = 0.78 + 0.22 * Math.sin(t * b.speed + b.phase)
+        const k = 0.045 + 2.55 * power * shimmer
+        twinkleColor.setRGB(b.base[0] * k, b.base[1] * k, b.base[2] * k)
         bulbs.current!.setColorAt(i, twinkleColor)
       })
       bulbs.current.instanceColor!.needsUpdate = true
     }
-    mats.star.emissiveIntensity = 0.9 + Math.sin(t * 1.6) * 0.22
+    mats.star.emissiveIntensity = 0.05 + arrival.star * (0.9 + Math.sin(t * 1.6) * 0.22)
     if (glitterMaterial.current) {
+      glitterMaterial.current.uniforms.uPixelRatio.value = viewport.dpr
       glitterMaterial.current.uniforms.uTime.value = t
-      glitterMaterial.current.uniforms.uOpacity.value = opacity
+      glitterMaterial.current.uniforms.uOpacity.value = opacity * arrival.tree
     }
   })
 
@@ -430,11 +492,12 @@ export function ChristmasTree() {
       { pos: [-0.66, 0, 0.42], size: [0.28, 0.18, 0.28], rot: -0.5, box: mats.velvet.cream, ribbon: mats.velvet.red },
       { pos: [0.2, 0, 0.82], size: [0.24, 0.14, 0.22], rot: 0.1, box: mats.velvet.green, ribbon: mats.gold },
       { pos: [-0.3, 0, 0.86], size: [0.2, 0.12, 0.2], rot: 0.8, box: mats.velvet.gold, ribbon: mats.velvet.red },
-      { pos: [0.82, 0, -0.12], size: [0.26, 0.2, 0.26], rot: -0.2, box: mats.velvet.green, ribbon: mats.gold },
+      { pos: [0.91, 0, 0.19], size: [0.26, 0.2, 0.26], rot: -0.2, box: mats.velvet.green, ribbon: mats.gold },
     ],
     [mats],
   )
 
+  const skirt = useMemo(() => treeSkirt(gifts), [gifts])
   const polaroidSpots = useMemo(
     () => [
       { f: 0.16, a: 1.1 },
@@ -450,6 +513,16 @@ export function ChristmasTree() {
     openModal({ type: 'photo', index: Math.max(0, memories.findIndex((item) => item.id === memoryId)) })
   }
 
+  const openGift = (index: number) => {
+    if (giftTimer.current !== null) window.clearTimeout(giftTimer.current)
+    giftTimer.current = window.setTimeout(() => {
+      giftTimer.current = null
+      if (useSceneStore.getState().isGalaxyMode || useInteractionStore.getState().modal) return
+      if (index === 0) openModal({ type: 'coupon', couponId: pickCoupon(['supper', 'trip']) })
+      else openModal({ type: 'keepsake', id: 'gift' + (index + 1) })
+    }, 390)
+  }
+
   return (
     <>
       <group ref={root} position={[TREE.x, 0, TREE.z]}>
@@ -457,9 +530,8 @@ export function ChristmasTree() {
         <mesh position={[0, 0.22, 0]} material={mats.woodDark} castShadow>
           <cylinderGeometry args={[0.075, 0.09, 0.44, 12]} />
         </mesh>
-        <mesh position={[0, 0.012, 0]} material={mats.knitCream} receiveShadow>
-          <cylinderGeometry args={[1.1, 1.12, 0.024, 48]} />
-        </mesh>
+        <mesh geometry={skirt.fabric} material={mats.knitCream} receiveShadow />
+        <mesh geometry={skirt.embroidery} material={mats.gold} receiveShadow />
 
         {/* 树冠内芯，避免透光 */}
         {[0, 0.25, 0.5, 0.75].map((f, i) => (
@@ -474,20 +546,11 @@ export function ChristmasTree() {
         {/* 蓬松松枝 */}
         <instancedMesh ref={boughs} args={[boughGeo, mats.pine, boughCount]} castShadow receiveShadow />
 
-        {/* 树内三层由弱到强的暖琥珀点光：把树本身变成一个发光的暖光池 */}
-        {[0.85, 1.55, 2.25].map((y, i) => (
-          <pointLight
-            key={y}
-            ref={(node) => {
-              lightRefs.current[i] = node
-            }}
-            position={[0, y, 0]}
-            color={i === 2 ? '#ffbe78' : '#ffb060'}
-            intensity={LIGHT_INTENSITY[i]}
-            distance={[3.2, 3.6, 4.2][i]}
-            decay={2}
-          />
-        ))}
+        <mesh geometry={garland} material={mats.ribbon} receiveShadow />
+        <mesh geometry={cable} material={mats.wire} />
+        <instancedMesh ref={crowns} args={[undefined, mats.gold, ornamentData.length]}>
+          <cylinderGeometry args={[0.01,0.014,0.014,12]} />
+        </instancedMesh>
 
         {/* 螺旋暖白微灯珠 */}
         <instancedMesh ref={bulbs} args={[undefined, mats.bulb, bulbData.length]}>
@@ -521,53 +584,40 @@ export function ChristmasTree() {
         <InteractiveSpot spot={SPOTS.treePolaroid} onTrigger={() => openPhoto(treeMemories[0].id)}>
           {treeMemories.map((memory, i) => {
             const spot = polaroidSpots[i]
-            const r = radiusAt(spot.f) + 0.02
+            const r = radiusAt(spot.f) + 0.104
             const y = Y_BASE + spot.f * FOLIAGE - 0.06
             return (
               <group
                 key={memory.id}
                 position={[Math.cos(spot.a) * r, y, Math.sin(spot.a) * r]}
                 rotation={[0, -spot.a + Math.PI / 2, (i % 2 === 0 ? 1 : -1) * 0.12]}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (e.delta > 6) return
-                  discover(SPOTS.treePolaroid.id)
-                  openPhoto(memory.id)
-                }}
+                userData={{ onSelect: () => openPhoto(memory.id) }}
               >
-                <mesh position={[0, 0.07, 0]} material={mats.string}>
+                <mesh position={[0, 0.093, 0]} material={mats.string} raycast={() => null}>
                   <cylinderGeometry args={[0.002, 0.002, 0.06, 4]} />
                 </mesh>
                 <mesh material={mats.card}>
-                  <planeGeometry args={[0.085, 0.1]} />
+                  <boxGeometry args={[0.114, 0.138, 0.002]} />
                 </mesh>
-                <mesh position={[0, 0.008, 0.0015]} material={mats.polaroids[i]}>
-                  <planeGeometry args={[0.07, 0.07]} />
+                <mesh position={[0, 0.008, 0.0025]} material={mats.polaroids[i]}>
+                  <planeGeometry args={[0.099, 0.099]} />
                 </mesh>
                 {/* 隐形热区：让小小的拍立得更容易点中 */}
                 <mesh>
                   <planeGeometry args={[0.17, 0.19]} />
-                  <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
                 </mesh>
               </group>
             )
           })}
         </InteractiveSpot>
 
-        {/* 树下礼盒：第一个可交互，摇一摇抽出兑换券 */}
-        <InteractiveSpot
-          spot={SPOTS.giftBox}
-          onTrigger={() => {
-            giftShake.current = clockTime.current
-            window.setTimeout(() => openModal({ type: 'coupon', couponId: pickCoupon(['supper', 'trip']) }), 900)
-          }}
-          hit={{ position: [0.62, 0.15, 0.55], size: [0.44, 0.32, 0.4] }}
-        >
-          <GiftBox gift={gifts[0]} shake={giftShake} />
+        {/* 同一处探索点，五个礼盒可单独拆开。 */}
+        <InteractiveSpot spot={SPOTS.giftBox} onTrigger={() => openGift(0)}>
+          {gifts.map((gift, index) => (
+            <GiftBox key={index} gift={gift} onSelect={() => openGift(index)} />
+          ))}
         </InteractiveSpot>
-        {gifts.slice(1).map((g, i) => (
-          <GiftBox key={i} gift={g} />
-        ))}
 
         {/* 树顶发光大星：点击即化作星河 */}
         <InteractiveSpot spot={SPOTS.treeStar} onTrigger={toggleGalaxy}>
@@ -576,15 +626,6 @@ export function ChristmasTree() {
             {/* 锐利的香槟金十字星芒 + 克制的柔光，不再是一团过曝白块 */}
             <sprite scale={[0.95, 0.95, 1]} material={starburstMaterial} />
             <sprite scale={[0.42, 0.42, 1]} material={starGlowMaterial} />
-            <pointLight
-              ref={(node) => {
-                lightRefs.current[3] = node
-              }}
-              color="#e8c98a"
-              intensity={LIGHT_INTENSITY[3]}
-              distance={4.5}
-              decay={2}
-            />
           </group>
         </InteractiveSpot>
 

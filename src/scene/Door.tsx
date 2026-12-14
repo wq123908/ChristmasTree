@@ -7,7 +7,7 @@ import { getGlowTexture } from './assets'
 import { interactiveObjects } from './gestureBridge'
 import { DOOR } from './layout'
 import { getMaterials } from './materials'
-import { WBox } from './WBox'
+import { makeDoor } from './DoorDetails'
 
 const AJAR = 0.2
 const OPEN = 1.9
@@ -42,20 +42,19 @@ export function Door() {
 
   const handleMaterial = useMemo(() => {
     const mat = m.brass.clone()
+    mat.metalness = 0.71
+    mat.roughness = 0.34
     mat.emissive = new THREE.Color('#ffc978')
     mat.emissiveIntensity = 0
     return mat
   }, [m])
-  const berryMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#c2281f', roughness: 0.3, emissive: '#5a0d08', emissiveIntensity: 0.5 }),
-    [],
-  )
+  const pieces = useMemo(() => makeDoor(handleMaterial), [handleMaterial])
   const glowColor = useMemo(() => new THREE.Color('#ffb25e'), [])
 
   useFrame((_, delta) => {
     const target = doorOpen ? 1 : 0
     if (progress.current !== target) {
-      const step = delta / DURATION
+      const step = Math.min(delta, 0.14) / DURATION
       progress.current = target > progress.current
         ? Math.min(1, progress.current + step)
         : Math.max(0, progress.current - step)
@@ -74,14 +73,6 @@ export function Door() {
   }
   const interactive = phase === 'porch'
 
-  const berries = useMemo(
-    () => Array.from({ length: 9 }, (_, i) => {
-      const a = (i / 9) * Math.PI * 2 + 0.3
-      return [Math.cos(a) * 0.19, Math.sin(a) * 0.19, 0.055] as [number, number, number]
-    }),
-    [],
-  )
-
   return (
     <group>
       <group
@@ -95,46 +86,16 @@ export function Door() {
         onPointerOut={() => setHover(false)}
         onClick={handleClick}
       >
-        {/* 门板与凸起的镶板 */}
-        <WBox size={[1.0, 2.13, 0.05]} position={[0.5, 1.065, 0]} material={m.doorWood} cast />
-        <WBox size={[0.72, 0.72, 0.066]} position={[0.5, 0.52, 0]} material={m.doorPanel} />
-        <WBox size={[0.72, 0.92, 0.066]} position={[0.5, 1.5, 0]} material={m.doorPanel} />
-
-        {/* 合页 */}
-        {[0.28, 1.06, 1.86].map((y) => (
-          <mesh key={y} position={[0.0, y, 0.03]} material={handleMaterial}>
-            <cylinderGeometry args={[0.012, 0.012, 0.1, 10]} />
-          </mesh>
+        {pieces.map(({ geometry, material, pickable }) => (
+          <mesh
+            key={material.uuid}
+            geometry={geometry}
+            material={material}
+            castShadow={!material.transparent}
+            receiveShadow={!material.transparent}
+            raycast={pickable ? THREE.Mesh.prototype.raycast : () => undefined}
+          />
         ))}
-
-        {/* 门把手（内外两侧） */}
-        {[0.045, -0.045].map((z) => (
-          <group key={z} position={[0.9, 1.02, z]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]} material={handleMaterial}>
-              <cylinderGeometry args={[0.034, 0.034, 0.014, 20]} />
-            </mesh>
-            <mesh position={[0, 0, z > 0 ? 0.022 : -0.022]} rotation={[Math.PI / 2, 0, 0]} material={handleMaterial}>
-              <cylinderGeometry args={[0.011, 0.011, 0.04, 12]} />
-            </mesh>
-            <mesh position={[-0.05, 0, z > 0 ? 0.042 : -0.042]} rotation={[0, 0, Math.PI / 2]} material={handleMaterial}>
-              <cylinderGeometry args={[0.011, 0.011, 0.14, 12]} />
-            </mesh>
-          </group>
-        ))}
-
-        {/* 冬日松枝花环 */}
-        <group position={[0.5, 1.58, 0.045]}>
-          <mesh material={m.pine} castShadow>
-            <torusGeometry args={[0.19, 0.055, 12, 28]} />
-          </mesh>
-          {berries.map((p, i) => (
-            <mesh key={i} position={p} material={berryMaterial}>
-              <sphereGeometry args={[0.017, 10, 10]} />
-            </mesh>
-          ))}
-          <WBox size={[0.07, 0.045, 0.03]} position={[-0.035, -0.2, 0.06]} material={m.knitRed} />
-          <WBox size={[0.07, 0.045, 0.03]} position={[0.035, -0.2, 0.06]} material={m.knitRed} />
-        </group>
       </group>
 
       {/* 门缝渗出的暖光与地面光斑 */}

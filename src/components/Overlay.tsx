@@ -28,7 +28,7 @@ export function Overlay() {
       {/* 门廊开场 */}
       <div
         className={`pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-between px-6 py-10 transition-opacity duration-1000 ${
-          phase === 'porch' ? 'opacity-100' : 'opacity-0'
+          phase === 'porch' ? 'opacity-100' : 'opacity-0 [&_button]:pointer-events-none'
         }`}
       >
         <p className="mt-4 text-[11px] uppercase tracking-[0.55em] text-[#E8D5B7]/60">{coupleConfig.subtitle}</p>
@@ -139,7 +139,7 @@ function ExploreHint() {
 
   return (
     <div
-      className="absolute right-0 top-12 z-40 h-20 w-80"
+      className="absolute right-0 top-12 z-40 h-12 w-80"
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
     >

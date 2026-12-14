@@ -1,7 +1,11 @@
 import { useGestureStore } from '../store/useGestureStore'
 import { useInteractionStore } from '../store/useInteractionStore'
 import { useSceneStore } from '../store/useSceneStore'
-import { FistIcon, PalmIcon, PinchIcon, PointIcon, PushIcon, SpreadIcon, SwipeIcon } from './icons/HandIcons'
+import { Heart } from 'lucide-react'
+import { isDestination, journeys } from '../data/voyages'
+import { FistIcon, PalmIcon, PinchIcon, PointIcon, PushIcon, SwipeIcon } from './icons/HandIcons'
+
+const HeartIcon = ({ className }: { className?: string }) => <Heart className={className} strokeWidth={1.4} />
 
 type Hint = { label: string; Icon: (props: { className?: string }) => React.JSX.Element }
 
@@ -25,6 +29,15 @@ export function GestureHintBar() {
       { label: '捏合 · 翻转背面', Icon: PinchIcon },
       { label: '握拳 · 收起', Icon: FistIcon },
     ]
+  } else if (modal) {
+    hints = [{ label: '捏合 · 确认', Icon: PinchIcon }, { label: '握拳 · 收起', Icon: FistIcon }]
+  } else if (isDestination(phase)) {
+    hints = [
+      { label: '移掌 · 漫步', Icon: PalmIcon },
+      { label: '停稳或捏合 · ' + journeys[phase].tap, Icon: PinchIcon },
+      { label: '比心 · ' + journeys[phase].heart, Icon: HeartIcon },
+      { label: '握拳 · 回家', Icon: FistIcon },
+    ]
   } else if (isGalaxyMode) {
     hints = [
       { label: '指尖划过 · 拨动星尘', Icon: PointIcon },
@@ -34,9 +47,9 @@ export function GestureHintBar() {
   } else {
     hints = [
       { label: '移掌 · 环顾', Icon: PalmIcon },
-      { label: '指尖 · 瞄准', Icon: PointIcon },
-      { label: '捏合 · 互动', Icon: PinchIcon },
-      { label: '双手展开 · 星河', Icon: SpreadIcon },
+      { label: '食指停稳 0.7 秒 · 打开', Icon: PointIcon },
+      { label: '捏合 · 确认', Icon: PinchIcon },
+      { label: '双手比心 · 星河', Icon: HeartIcon },
     ]
   }
 

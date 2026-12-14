@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { gestureEngine } from '../systems/gestureEngine'
+import { gestureBridge } from '../scene/gestureBridge'
 import { useGestureStore } from '../store/useGestureStore'
 
 const RADIUS = 26
@@ -12,15 +13,22 @@ export function GestureCursor() {
   const root = useRef<HTMLDivElement>(null)
   const dot = useRef<HTMLDivElement>(null)
   const ring = useRef<SVGCircleElement>(null)
+  const caption = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     if (!gestureOn) return
     return gestureEngine.subscribe((frame) => {
       const el = root.current
       if (!el) return
-      el.style.opacity = frame.cursor.visible ? '1' : '0'
-      el.style.transform = `translate3d(${frame.cursor.x * window.innerWidth}px, ${frame.cursor.y * window.innerHeight}px, 0)`
-      const charge = Math.max(frame.spread, frame.fist)
+      const hold = Math.max(frame.heart, frame.spread, frame.fist)
+      const charge = hold || (frame.cursor.visible ? gestureBridge.pointProgress : 0)
+      const x = hold ? 0.5 : frame.cursor.x
+      const y = hold ? 0.5 : frame.cursor.y
+      el.style.opacity = frame.cursor.visible || hold ? '1' : '0'
+      el.style.transform = `translate3d(${x * window.innerWidth}px, ${y * window.innerHeight}px, 0)`
+      if (caption.current) {
+        caption.current.textContent = hold && hold < 1 ? (frame.heart ? '比心 · 保持一下' : '保持一下') : ''
+      }
       if (ring.current) {
         ring.current.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - charge))
         ring.current.style.opacity = charge > 0.02 ? '1' : '0'
@@ -51,6 +59,7 @@ export function GestureCursor() {
           style={{ opacity: 0, filter: 'drop-shadow(0 0 6px rgba(232, 213, 183, 0.8))' }}
         />
       </svg>
+      <span ref={caption} className="absolute top-10 -translate-x-1/2 whitespace-nowrap text-xs tracking-[0.16em] text-[#FFF8EC] drop-shadow-md" />
       {/* 星尘光点 + 十字微闪 */}
       <div ref={dot} className="absolute -translate-x-1/2 -translate-y-1/2 transition-transform duration-150">
         <span className="absolute -left-3 -top-3 h-6 w-6 rounded-full bg-[#E8D5B7]/25 blur-[6px]" />

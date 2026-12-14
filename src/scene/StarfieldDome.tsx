@@ -3,40 +3,30 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { createRng } from '../textures/canvasKit'
 import { galaxyMorph } from './galaxyState'
+import { galacticFrame, onStarfield } from './starfield'
 
-const STAR_COUNT = 6000
-const EYE_Y = 1.6
+const STAR_COUNT = 13000
 
-/**
- * 与 Galaxy.tsx 共用的银道面：银心指向正前方偏上，银带相对水平倾斜 58°。
- * 推门进入星河后，头顶到正前方是同一条高对比垂落银带。
- */
-const GALACTIC_CENTER = new THREE.Vector3(0.08, 0.22, -1).normalize()
-const GALACTIC_TILT = (58 * Math.PI) / 180
-
-function galacticFrame() {
-  const center = GALACTIC_CENTER.clone()
-  const horizontal = new THREE.Vector3(0, 1, 0).cross(center)
-  if (horizontal.lengthSq() < 1e-8) horizontal.set(1, 0, 0)
-  horizontal.normalize()
-  const vertical = new THREE.Vector3().crossVectors(center, horizontal).normalize()
-  const band = horizontal
-    .clone()
-    .multiplyScalar(Math.cos(GALACTIC_TILT))
-    .addScaledVector(vertical, Math.sin(GALACTIC_TILT))
-    .normalize()
-  const pole = new THREE.Vector3().crossVectors(center, band).normalize()
-  return { center, band, pole }
+// 可平铺的三维噪声，直接按天球方向采样，转身和抬头时都没有贴图接缝。
+function createNoiseVolume() {
+  const rng = createRng(91603)
+  const size = 64
+  const data = new Uint8Array(size ** 3)
+  for (let i = 0; i < data.length; i++) data[i] = rng() * 256
+  const texture = new THREE.Data3DTexture(data, size, size, size)
+  texture.format = THREE.RedFormat
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping
+  texture.magFilter = texture.minFilter = THREE.LinearFilter
+  texture.needsUpdate = true
+  return texture
 }
-
-const FRAME = galacticFrame()
 
 const SHELL_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vDir = world.xyz - cameraPosition;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    vDir = position;
+    vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_Position = clip.xyww;
   }
 `
 
@@ -45,133 +35,57 @@ const SHELL_FRAG = /* glsl */ `
   uniform vec3 uBand;
   uniform vec3 uPole;
   uniform float uFade;
-  uniform float uTime;
+  uniform highp sampler3D uNoise;
   varying vec3 vDir;
 
-  float hash13(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.x + p.y) * p.z);
+  float noiseAt(vec3 p) {
+    return texture(uNoise, p / 64.0).r - 0.5;
   }
 
-  float vnoise(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), f.x),
-          mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-      mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), f.x),
-          mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-      f.z
-    );
-  }
-
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * vnoise(p);
-      p = p * 2.02 + vec3(1.7, 9.2, 2.8);
-      a *= 0.5;
+  float clouds(vec3 p) {
+    float n = 0.0;
+    float amplitude = 0.65;
+    for (int i = 0; i < 6; i++) {
+      n += noiseAt(p) * amplitude;
+      p = p.yzx * 2.11 + vec3(5.7, 7.8, 21.5);
+      amplitude *= 0.64;
     }
-    return v;
-  }
-
-  float fbmLow(vec3 p) {
-    return 0.62 * vnoise(p) + 0.38 * vnoise(p * 2.05 + vec3(1.7, 8.3, 2.2));
-  }
-
-  float starGrid(vec3 dir, float scale, float gate, float radius) {
-    vec3 grid = dir * scale;
-    vec3 ip = floor(grid);
-    float h = hash13(ip);
-    float on = step(gate, h);
-    vec3 jitter = vec3(hash13(ip + 0.17), hash13(ip + 0.41), hash13(ip + 0.73)) - 0.5;
-    float d = length(fract(grid) - 0.5 - jitter * 0.72);
-    float tw = 0.74 + 0.26 * sin(uTime * (0.4 + h * 1.1) + h * 36.0);
-    return on * smoothstep(radius, 0.0, d) * tw;
+    return n;
   }
 
   void main() {
     vec3 dir = normalize(vDir);
-    float gx = dot(dir, uCenter);
-    float gy = dot(dir, uBand);
-    float gz = dot(dir, uPole);
-    float lat = asin(clamp(gz, -1.0, 1.0));
-    float lon = atan(gy, gx);
+    vec3 p = vec3(dot(dir, uBand), dot(dir, uPole), dot(dir, uCenter));
+    vec3 warp = vec3(clouds(p * 4.0), clouds(p * 5.0 + 3.1), clouds(p * 3.0 - 4.0));
+    vec3 q = p + 0.125 * warp;
+    float cloud = clouds(q * vec3(6.0, 13.0, 7.0) + 8.0);
+    float lace = clouds(q * vec3(17.0, 35.0, 20.0) - 3.5);
+    float fine = clouds(q * 72.0);
+    float filaments = cloud + 0.58 * lace + 0.32 * fine;
+    float galactic = smoothstep(-0.1, 1.0, p.z);
+    float width = 0.10 + 0.07 * galactic;
+    float y = (q.y + cloud * 0.025) / width;
+    float mantle = exp(-0.34 * y * y);
+    float stream = exp(-1.6 * y * y);
+    float wisps = smoothstep(-0.30, 0.52, filaments);
+    float ridges = smoothstep(-0.08, 0.54, filaments);
+    float rift = q.y + 0.026 * sin(11.0 * q.x) + 0.068 * lace;
+    float dust = exp(-abs(rift) * 24.0) * smoothstep(-0.38, 0.17, -cloud + fine * 0.35);
 
-    vec3 nightA = vec3(0.00784, 0.01569, 0.05098);
-    vec3 nightB = vec3(0.014, 0.028, 0.09);
-    vec3 col = mix(nightA, nightB, smoothstep(-0.35, 0.82, dir.y));
-
-    vec3 baseP = dir * 1.45;
-    vec3 warp = vec3(
-      fbmLow(baseP),
-      fbmLow(baseP + vec3(4.2, 1.3, 2.1)),
-      fbmLow(baseP + vec3(1.1, 3.4, 5.2))
-    );
-    float body = fbm(dir * 2.6 + (warp - 0.5) * 1.35);
-    float silk = fbm(dir * 5.8 + warp * 0.85);
-    float density = smoothstep(0.56, 0.9, body);
-    float right = smoothstep(-0.2, 0.75, dir.x);
-    vec3 nebCol = mix(vec3(0.18, 0.05, 0.28), vec3(0.03, 0.14, 0.34), right);
-    float roseEdge = smoothstep(0.55, 0.86, silk) * smoothstep(0.92, 0.64, body);
-    nebCol = mix(nebCol, vec3(0.32, 0.08, 0.20), roseEdge * 0.7);
-    float nebAmt = mix(0.05, 0.16, density) * (0.35 + 0.65 * smoothstep(0.45, 0.85, silk));
-    float absorb = smoothstep(0.52, 0.84, fbmLow(dir * 1.15 + vec3(2.2, 7.4, 1.1))) * density;
-    col += nebCol * nebAmt * (1.0 - absorb * 0.75);
-
-    float zenithBoost = 1.0 + 0.60 * smoothstep(0.12, 0.85, dir.y);
-    float core = exp(-lon * lon * 1.05) * exp(-lat * lat * 9.0);
-    float halfWidth = 0.05 + 0.07 * exp(-lon * lon * 0.55);
-    float disk = exp(-(lat * lat) / (halfWidth * halfWidth));
-    disk *= 0.16 + 0.84 * exp(-lon * lon * 0.38);
-
-    float along = fbm(vec3(lon * 1.7, lat * 3.2, 0.35) + vec3(0.0, uTime * 0.002, 0.0));
-    float detail = fbm(vec3(lon * 3.8, lat * 5.2 + along * 0.35, 2.2));
-    float clumps = smoothstep(0.36, 0.74, along);
-    float fibers = smoothstep(0.42, 0.8, detail);
-    float glow = disk * (0.2 + 1.0 * clumps) * (0.42 + 0.8 * fibers);
-    glow += core * (0.34 + 0.55 * fibers);
-
-    vec3 dustP = vec3(gx, gz, gy) * 3.1;
-    vec3 q = vec3(
-      fbmLow(dustP),
-      fbmLow(dustP + vec3(5.2, 1.3, 2.8)),
-      fbmLow(dustP + vec3(1.7, 4.4, 8.1))
-    );
-    vec3 warped = dustP + (q - 0.5) * 2.4;
-    vec3 r = vec3(
-      fbmLow(warped + q * 1.2 + vec3(1.2, 8.4, 0.6)),
-      fbmLow(warped + q * 1.2 + vec3(7.1, 0.5, 2.2)),
-      fbmLow(warped + q * 1.2 + vec3(0.4, 3.6, 6.5))
-    );
-    vec3 dustW = warped + (r - 0.5) * 1.9;
-    float field = fbm(dustW);
-    float shreds = fbmLow(dustW * 1.8 + vec3(2.0, 5.5, 1.1));
-    float lanes = smoothstep(0.42, 0.8, field) * (0.25 + 0.75 * smoothstep(0.36, 0.76, shreds));
-    lanes *= exp(-lat * lat * 16.0) * smoothstep(0.0, 0.22, disk);
-    float dustMask = smoothstep(0.06, 0.82, lanes);
-    glow *= 1.0 - dustMask * 0.92;
-    glow = pow(max(glow, 0.0), 1.5);
-
-    vec3 outerCol = mix(vec3(0.06, 0.16, 0.52), vec3(0.18, 0.10, 0.44), smoothstep(-0.8, 0.8, lon));
-    vec3 midCol = mix(vec3(0.26, 0.56, 1.0), vec3(0.76, 0.34, 0.68), fibers);
-    vec3 heartCol = vec3(1.0, 0.78, 0.50);
-    float heart = pow(max(core, 0.0), 2.0);
-    vec3 bandCol = mix(outerCol, midCol, smoothstep(0.08, 0.52, glow));
-    bandCol = mix(bandCol, heartCol, clamp(heart, 0.0, 0.78));
-    col += bandCol * min(glow, 0.85) * 0.4 * zenithBoost;
-    col = mix(col, vec3(0.01, 0.016, 0.04), dustMask * 0.82);
-
-    float bandGate = smoothstep(0.15, 0.42, disk) * (1.0 - smoothstep(0.2, 0.8, dustMask));
-    float micro = starGrid(dir, 240.0, 0.78, 0.055);
-    micro += starGrid(dir, 480.0, 0.9, 0.04) * 0.65;
-    vec3 jewel = mix(vec3(0.96, 0.98, 1.0), vec3(0.62, 0.84, 1.0), hash13(floor(dir * 240.0)));
-    jewel = mix(jewel, vec3(1.0, 0.86, 0.58), step(0.78, hash13(floor(dir * 240.0) + 8.0)));
-    col += jewel * micro * bandGate * zenithBoost * 0.4;
-
+    vec3 night = mix(vec3(0.0018, 0.0027, 0.013), vec3(0.008, 0.016, 0.053),
+                     smoothstep(-0.55, 0.47, dir.y + 0.6 * warp.z));
+    vec3 indigo = vec3(0.035, 0.031, 0.215);
+    vec3 blue = vec3(0.018, 0.125, 0.39);
+    vec3 rose = vec3(0.34, 0.052, 0.17);
+    float blush = smoothstep(-0.2, 0.38, q.x + 0.65 * warp.x - 0.42 * q.y);
+    vec3 haze = mix(blue, indigo, smoothstep(-0.25, 0.13, q.y + warp.z));
+    haze = mix(haze, rose, blush * (0.35 + 0.55 * wisps));
+    vec3 col = night + haze * (0.045 + 0.14 * wisps) * (0.3 + mantle);
+    vec3 light = mix(vec3(0.24, 0.50, 1.0), vec3(1.0, 0.46, 0.64), blush);
+    vec3 inner = mix(light, vec3(1.0, 0.79, 0.67), 0.52 * ridges);
+    float emission = (0.24 + 0.76 * galactic) * (0.14 + 1.12 * wisps);
+    col += emission * (haze * mantle * 0.39 + inner * stream * (0.026 + 0.18 * ridges));
+    col *= 1.0 - 0.86 * dust;
     gl_FragColor = vec4(col, uFade);
   }
 `
@@ -193,9 +107,9 @@ const STAR_VERT = /* glsl */ `
       ? 0.8 + 0.2 * sin(uTime * (0.42 + aPhase * 0.7) + aPhase * 14.0)
       : 0.92 + 0.08 * sin(uTime * (0.22 + aPhase * 0.35) + aPhase * 18.0);
     float dist = max(-mv.z, 1.0);
-    gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (112.0 / dist), 1.15, 9.0 * uPixelRatio);
+    gl_PointSize = clamp(aSize * twinkle * uPixelRatio * (112.0 / dist), 1.6, 22.0 * uPixelRatio);
     vBright = aBright;
-    vAlpha = uFade * twinkle * 1.656;
+    vAlpha = uFade * twinkle * mix(0.22, 1.32, smoothstep(1.4, 6.0, aSize));
     vColor = aColor;
     gl_Position = projectionMatrix * mv;
   }
@@ -209,13 +123,13 @@ const STAR_FRAG = /* glsl */ `
     vec2 uv = gl_PointCoord - 0.5;
     float d = length(uv) * 2.0;
     if (d > 1.0) discard;
-    float core = exp(-d * d * 24.0);
+    float core = exp(-d * d * mix(6.0, 32.0, vBright)) + 0.09 * exp(-d * d * 4.0);
     float rayH = exp(-abs(uv.y) * 42.0) * exp(-abs(uv.x) * 8.0);
     float rayV = exp(-abs(uv.x) * 42.0) * exp(-abs(uv.y) * 8.0);
     float flare = (rayH + rayV) * vBright * 0.42;
     float a = (core + flare) * vAlpha;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(vColor, min(a, 0.95));
+    gl_FragColor = vec4(vColor * (1.0 + 1.4 * vBright), min(a, 0.95));
   }
 `
 
@@ -232,21 +146,22 @@ function pickTemperature(rng: () => number, scratch: THREE.Color) {
   return scratch.set(TEMPERATURES[index])
 }
 
-/** 140m 银河天球 + 6000 颗黑体色温恒星。居家态整组不绘制。 */
+/** 远景星云和恒星随观察者平移，中近景粒子保留视差。 */
 export function StarfieldDome() {
   const root = useRef<THREE.Group>(null)
   const shellMat = useRef<THREE.ShaderMaterial>(null)
   const starMat = useRef<THREE.ShaderMaterial>(null)
 
+  const noise = useMemo(createNoiseVolume, [])
   const shellUniforms = useMemo(
     () => ({
       uFade: { value: 0 },
-      uTime: { value: 0 },
-      uCenter: { value: FRAME.center.clone() },
-      uBand: { value: FRAME.band.clone() },
-      uPole: { value: FRAME.pole.clone() },
+      uNoise: { value: noise },
+      uCenter: { value: galacticFrame.center.clone() },
+      uBand: { value: galacticFrame.band.clone() },
+      uPole: { value: galacticFrame.pole.clone() },
     }),
-    [],
+    [noise],
   )
 
   const starUniforms = useMemo(
@@ -269,29 +184,18 @@ export function StarfieldDome() {
     const dir = new THREE.Vector3()
 
     for (let i = 0; i < STAR_COUNT; i++) {
-      const onBand = rng() < 0.45
-      if (onBand) {
-        const lon = rng() < 0.5 ? (rng() + rng() + rng() - 1.5) * 1.15 : rng() * Math.PI * 2
-        const lat = (rng() + rng() + rng() - 1.5) * 0.11
-        const cl = Math.cos(lat)
-        dir
-          .copy(FRAME.center)
-          .multiplyScalar(cl * Math.cos(lon))
-          .addScaledVector(FRAME.band, cl * Math.sin(lon))
-          .addScaledVector(FRAME.pole, Math.sin(lat))
-          .normalize()
+      const radius = 92 + rng() * 38
+      if (rng() < 0.4) {
+        const lon = rng() < 0.5 ? (rng() + rng() + rng() - 1.5) * 1.35 : rng() * Math.PI * 2
+        const lat = (rng() + rng() + rng() - 1.5) * 0.22
+        onStarfield(dir, lon, lat, radius)
       } else {
-        const theta = rng() * Math.PI * 2
-        const phi = Math.acos(2 * rng() - 1)
-        dir.set(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta))
+        dir.setFromSphericalCoords(radius, Math.acos(2 * rng() - 1), rng() * Math.PI * 2)
+        dir.y += 1.6
       }
-      const radius = 85 + rng() * 45
-      pos[i * 3] = dir.x * radius
-      pos[i * 3 + 1] = EYE_Y + dir.y * radius
-      pos[i * 3 + 2] = dir.z * radius
-
-      const isBright = rng() < 0.04
-      size[i] = isBright ? 4.5 + rng() * 4 : 1.4 + rng() * 1.8
+      dir.toArray(pos, i * 3)
+      const isBright = rng() < 0.032
+      size[i] = isBright ? 8 + rng() * 11 : 1.4 + rng() ** 2 * 3.7
       bright[i] = isBright ? 1 : 0
       phase[i] = rng()
       pickTemperature(rng, scratch)
@@ -314,26 +218,37 @@ export function StarfieldDome() {
       geometry.dispose()
     }
   }, [geometry])
+  useEffect(() => () => noise.dispose(), [noise])
 
-  useFrame(({ clock, gl }) => {
-    const fade = smoothstep(0.42, 0.92, galaxyMorph.value)
-    const time = clock.getElapsedTime()
+  useFrame(({ clock, gl, camera }) => {
+    const fade = smoothstep(0.26, 0.68, galaxyMorph.value)
+    // 在房间隐去前把天幕叠在所有室内材质上，避免墙面遮住正在浮现的星河。
+    const overlap = galaxyMorph.value < 0.73
+    if (root.current) root.current.children.forEach((obj, i) => {
+      obj.renderOrder = overlap ? 11+i : i-2
+    })
+    const time = clock.elapsedTime
     const ratio = gl.getPixelRatio()
     if (shellMat.current) {
+      shellMat.current.depthTest = !overlap
       shellMat.current.uniforms.uFade.value = fade
-      shellMat.current.uniforms.uTime.value = time
     }
     if (starMat.current) {
+      starMat.current.depthTest = !overlap
       starMat.current.uniforms.uFade.value = fade
       starMat.current.uniforms.uTime.value = time
       starMat.current.uniforms.uPixelRatio.value = ratio
     }
-    if (root.current) root.current.visible = fade > 0.002
+    if (root.current) {
+      root.current.visible = fade > 0.002
+      root.current.position.copy(camera.position)
+      root.current.position.y -= 1.6
+    }
   })
 
   return (
     <group ref={root} visible={false}>
-      <mesh position={[0, EYE_Y, 0]} frustumCulled={false} renderOrder={0} raycast={() => null}>
+      <mesh position={[0, 1.6, 0]} frustumCulled={false} renderOrder={-2} raycast={() => null}>
         <sphereGeometry args={[140, 48, 32]} />
         <shaderMaterial
           ref={shellMat}
@@ -346,7 +261,7 @@ export function StarfieldDome() {
           fog={false}
         />
       </mesh>
-      <points geometry={geometry} frustumCulled={false} renderOrder={0} raycast={() => null}>
+      <points geometry={geometry} frustumCulled={false} renderOrder={-1} raycast={() => null}>
         <shaderMaterial
           ref={starMat}
           vertexShader={STAR_VERT}

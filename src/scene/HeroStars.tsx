@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { HEART_CENTER, heartPoint, HERO_STARS, WHISPER_STARS, type HeroStar } from '../data/galaxyStars'
 import { memories } from '../data/memories'
@@ -36,8 +36,8 @@ function HeroStar({
 
   const openModal = useInteractionStore((s) => s.openModal)
   const openMemoryStar = useGalaxyStore((s) => s.openMemoryStar)
-  const lightWhisper = useGalaxyStore((s) => s.lightWhisper)
-  const finale = useGalaxyStore((s) => s.finaleActive)
+  const busy = useGalaxyStore((s) => s.finalePending || s.finaleActive)
+  const aspect = useThree((s) => s.size.width / Math.max(1, s.size.height))
   const lit = useGalaxyStore((s) =>
     star.kind === 'memory'
       ? s.openedMemories.includes(star.id)
@@ -50,15 +50,16 @@ function HeroStar({
   const starburst = getStarburstTexture()
   const base = useMemo(() => new THREE.Vector3(...star.position), [star])
   const target = useMemo(
-    () => new THREE.Vector3(...(star.kind === 'heart' ? HEART_CENTER : heartPoint(index, HERO_STARS.length - 1))),
-    [star, index],
+    () => new THREE.Vector3(...(star.kind === 'heart' ? HEART_CENTER : heartPoint(index, HERO_STARS.length - 1, aspect))),
+    [star, index, aspect],
   )
   const color = KIND_COLOR[star.kind]
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05)
-    const t = clock.getElapsedTime()
+    const t = clock.elapsedTime
     const appear = smooth(0.62, 0.92, galaxyMorph.value)
+    const finale = useGalaxyStore.getState().finaleActive
     heart.current += ((finale ? 1 : 0) - heart.current) * (1 - Math.exp(-2.2 * dt))
     const starGroup = group.current
     if (!starGroup) return
@@ -78,7 +79,6 @@ function HeroStar({
       openMemoryStar(star.id)
       openModal({ type: 'photo', index: Math.max(0, memories.findIndex((m) => m.id === star.memoryId)) })
     } else if (star.kind === 'whisper') {
-      lightWhisper(star.id)
       openModal({ type: 'whisper', id: star.id })
     } else {
       useGalaxyStore.getState().triggerFinale()
@@ -86,7 +86,7 @@ function HeroStar({
   }
 
   return (
-    <InteractiveSpot spot={HERO_SPOTS[star.id]} onTrigger={onTrigger} firefly={false} hidden={finale}>
+    <InteractiveSpot spot={HERO_SPOTS[star.id]} onTrigger={onTrigger} firefly={false} hidden={busy}>
       <group
         position={star.position}
         ref={(node) => {
@@ -204,13 +204,6 @@ function StarLines({ groups }: { groups: React.MutableRefObject<(THREE.Group | n
 /** 星河中的 11 颗可交互主星：6 颗回忆星、4 颗密语星与 1 颗星座之心 */
 export function HeroStars() {
   const groups = useRef<(THREE.Group | null)[]>([])
-  const finaleNonce = useGalaxyStore((s) => s.finaleNonce)
-
-  useEffect(() => {
-    if (finaleNonce === 0) return
-    const timer = window.setTimeout(() => useGalaxyStore.getState().endFinale(), 5200)
-    return () => window.clearTimeout(timer)
-  }, [finaleNonce])
 
   return (
     <group>

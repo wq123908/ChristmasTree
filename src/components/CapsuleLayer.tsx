@@ -23,7 +23,7 @@ export function CapsuleLayer() {
             ref={(el) => {
               capsuleElements[spot.id] = el
             }}
-            className="absolute left-0 top-0 transition-opacity duration-500 will-change-transform"
+            className="group absolute left-0 top-0 transition-opacity duration-500 will-change-transform"
             style={{ opacity: 0, visibility: 'hidden' }}
           >
             {spot.plain ? (
@@ -36,7 +36,7 @@ export function CapsuleLayer() {
                   <span>{spot.name}</span>
                   {active && (
                     <span className="border-l border-white/20 pl-2.5 text-[10px] text-white/60">
-                      {gestureMode ? '[捏合]' : '[点击]'} {spot.action}
+                      {gestureMode ? '[停稳或捏合]' : '[点击]'} {spot.action}
                     </span>
                   )}
                 </div>
@@ -46,10 +46,12 @@ export function CapsuleLayer() {
               <div className="flex flex-col items-center">
                 <div className="flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] tracking-[0.2em] text-[#E8D5B7] whitespace-nowrap glass-luxe-soft">
                   <Icon className="h-3.5 w-3.5" strokeWidth={1.25} />
-                  <span>{spot.name}</span>
+                  <span className="group-data-[souvenir]:hidden">{spot.name}</span>
+                  <span data-return-name className="hidden group-data-[souvenir]:inline" />
                   {active && (
                     <span className="ml-0.5 border-l border-white/15 pl-2.5 text-white/60">
-                      {gestureMode ? '[捏合]' : '[点击]'} {spot.action}
+                      {gestureMode ? '[停稳或捏合]' : '[点击]'} <span className="group-data-[souvenir]:hidden">{spot.action}</span>
+                      <span className="hidden group-data-[souvenir]:inline">再去一次</span>
                     </span>
                   )}
                 </div>

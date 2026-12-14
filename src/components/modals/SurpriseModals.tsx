@@ -17,7 +17,7 @@ export function NoteModal() {
           </p>
         ))}
       </div>
-      <p className="mt-5 text-center text-[10px] tracking-[0.35em] text-white/35">慢慢走，慢慢看 · 家里还有 12 个小惊喜</p>
+      <p className="mt-5 text-center text-[10px] tracking-[0.35em] text-white/35">慢慢走，慢慢看 · 每间屋子都留了东西给你</p>
     </ModalShell>
   )
 }
@@ -37,9 +37,9 @@ export function CocoaModal() {
   )
 }
 
-/** 圣诞袜 / 树下礼盒抽出的专属兑换券 */
+/** 树下礼盒抽出的专属兑换券 */
 export function CouponModal({ couponId }: { couponId: string }) {
-  const coupon = coupleConfig.coupons.find((c) => c.id === couponId) ?? coupleConfig.coupons[0]
+  const coupon = [...coupleConfig.coupons, ...coupleConfig.giftCoupons].find((c) => c.id === couponId) ?? coupleConfig.coupons[0]
   const collected = useInteractionStore((s) => s.collected)
   const collect = useInteractionStore((s) => s.collect)
   const showToast = useInteractionStore((s) => s.showToast)
@@ -112,13 +112,13 @@ export function LetterModal() {
 
 /** 雪景窗台：今年想一起做的事 + 窗外天色切换 */
 export function WishModal() {
-  const [checked, setChecked] = useState<number[]>([])
+  const checked = useInteractionStore((s) => s.checkedWishes)
+  const toggle = useInteractionStore((s) => s.toggleWish)
   const skyMode = useAmbienceStore((s) => s.skyMode)
   const setSkyMode = useAmbienceStore((s) => s.setSkyMode)
   const summonMeteor = useAmbienceStore((s) => s.summonMeteor)
   const showToast = useInteractionStore((s) => s.showToast)
 
-  const toggle = (i: number) => setChecked((prev) => (prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]))
   const modes: { id: SkyMode; label: string; icon: typeof Snowflake }[] = [
     { id: 'snow', label: '雪夜', icon: Snowflake },
     { id: 'aurora', label: '极光夜', icon: Sparkles },
@@ -126,7 +126,7 @@ export function WishModal() {
   ]
 
   return (
-    <ModalShell className="max-w-md">
+    <ModalShell className="max-w-md max-h-[94dvh] overflow-y-auto thin-scroll">
       <ModalTag>今年想一起做的事</ModalTag>
       <ul className="space-y-1">
         {coupleConfig.wishes.map((wish, i) => {

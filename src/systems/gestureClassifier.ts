@@ -1,5 +1,5 @@
 export type Point = { x: number; y: number; z?: number }
-export type GestureMode = 'none' | 'palm' | 'point' | 'pinch' | 'fist' | 'victory'
+export type GestureMode = 'none' | 'palm' | 'point' | 'pinch' | 'fist' | 'victory' | 'heart'
 
 export type HandShape = {
   mode: GestureMode
@@ -34,6 +34,23 @@ const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 /** 捏合判定阈值（进入 / 退出），用于防抖 */
 export const PINCH_ENTER = 0.3
 export const PINCH_EXIT = 0.42
+
+/** 双手大爱心，上方两食指相接，下方两拇指相接，手心分居两侧。
+ * 坐标以掌长归一化，排除双拳并拢、两个捏合、双掌展开和单手 V。 */
+export function formsHeart(a: HandShape, b: HandShape): boolean {
+  const scale = (a.size + b.size) / 2
+  if (scale < 0.035 || Math.min(a.size, b.size) < 0.52 * scale) return false
+  const [left, right] = a.center.x < b.center.x ? [a, b] : [b, a]
+  const gap = right.center.x - left.center.x
+  if (gap < scale * 0.74 || gap > scale * 3.4) return false
+  if (dist(left.indexTip, right.indexTip) > scale * 0.64 || dist(left.thumbTip, right.thumbTip) > scale * 0.64) return false
+  if (a.thumbTip.y - a.indexTip.y < scale * 0.48 || b.thumbTip.y - b.indexTip.y < scale * 0.48) return false
+  const upperX = (a.indexTip.x + b.indexTip.x) / 2
+  const lowerX = (a.thumbTip.x + b.thumbTip.x) / 2
+  return Math.abs(upperX - lowerX) < 0.65 * scale &&
+    Math.min(upperX, lowerX) > left.center.x + 0.1 * scale &&
+    Math.max(upperX, lowerX) < right.center.x - 0.1 * scale
+}
 
 /** 根据 21 个手部关键点判断当前手势形状（纯函数，便于单独验证） */
 export function describeHand(lm: Point[]): HandShape {
