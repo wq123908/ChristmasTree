@@ -2,33 +2,12 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { createRng } from '../../textures/canvasKit'
 import { useFrame } from '@react-three/fiber'
-import { getTextures } from '../assets'
 import { galaxyMorph } from '../galaxyState'
 import { getMaterials } from '../materials'
 import { WBox } from '../WBox'
+import { windowPlant } from './windowPlant'
 
 const BOOK_COLORS = ['#4a1c22', '#1c2a44', '#2c3a2a', '#b8a888', '#3a2a22', '#6b4a2e', '#243447', '#7a6a52']
-
-/** 圆形厚织绒地毯：多边形圆润轮廓，替换掉原来的方块地毯 */
-export function RoundRug() {
-  const t = getTextures()
-  const material = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        map: t.roundRug.map,
-        roughnessMap: t.roundRug.roughnessMap,
-        bumpMap: t.roundRug.bumpMap,
-        bumpScale: 2.2,
-        roughness: 1,
-      }),
-    [t],
-  )
-  return (
-    <mesh position={[2.72, 0.018, -0.2]} material={material} receiveShadow>
-      <cylinderGeometry args={[1.46, 1.48, 0.036, 56]} />
-    </mesh>
-  )
-}
 
 type Book = { x: number; y: number; z: number; w: number; h: number; d: number; tilt: number; color: string }
 
@@ -144,46 +123,13 @@ export function Bookshelf() {
   )
 }
 
-/** 窗边的落地绿植：圆润的大叶片，给房间增加生气 */
+/** 靠窗的鹤望兰，世界坐标与通行碰撞区、地面软阴影对齐。 */
 export function FloorPlant() {
-  const m = getMaterials()
-  const leaf = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#2c5a3d', roughness: 0.5, side: THREE.DoubleSide }),
-    [],
-  )
-  const leaves = useMemo(() => {
-    const rng = createRng(77)
-    return Array.from({ length: 9 }, (_, i) => {
-      const a = (i / 9) * Math.PI * 2 + rng() * 0.5
-      const reach = 0.22 + rng() * 0.26
-      const y = 0.55 + rng() * 0.75
-      return { a, reach, y, size: 0.1 + rng() * 0.06, tilt: 0.5 + rng() * 0.5 }
-    })
-  }, [])
-
+  const pieces = useMemo(windowPlant, [])
   return (
     <group position={[-1.25, 0, -3.12]}>
-      <mesh position={[0, 0.17, 0]} material={m.ceramic} castShadow receiveShadow>
-        <cylinderGeometry args={[0.17, 0.13, 0.34, 24]} />
-      </mesh>
-      <mesh position={[0, 0.345, 0]} material={m.stone}>
-        <cylinderGeometry args={[0.16, 0.16, 0.01, 24]} />
-      </mesh>
-      {leaves.map((l, i) => (
-        <group key={i} rotation={[0, l.a, 0]}>
-          <mesh position={[0, l.y / 2 + 0.17, l.reach / 2]} rotation={[Math.atan2(l.reach, l.y), 0, 0]} material={m.woodDark}>
-            <cylinderGeometry args={[0.006, 0.009, Math.hypot(l.reach, l.y), 6]} />
-          </mesh>
-          <mesh
-            position={[0, l.y + 0.17, l.reach]}
-            rotation={[l.tilt - 0.3, 0, 0]}
-            scale={[l.size * 0.55, 0.012, l.size * 1.9]}
-            material={leaf}
-            castShadow
-          >
-            <sphereGeometry args={[1, 14, 10]} />
-          </mesh>
-        </group>
+      {pieces.map(({ material, geometry }) => (
+        <mesh key={material.uuid} geometry={geometry} material={material} castShadow receiveShadow />
       ))}
     </group>
   )

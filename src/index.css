@@ -25,6 +25,12 @@ canvas {
   outline: none;
 }
 
+[data-voyage-quiet="true"]:not(:focus-within) > * {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 700ms ease;
+}
+
 /* 极细发光边框 + 高透明度背景模糊：全站弹窗与浮层统一质感 */
 .glass-luxe {
   background: rgba(0, 0, 0, 0.35);

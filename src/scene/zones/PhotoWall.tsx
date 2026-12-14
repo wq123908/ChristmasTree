@@ -3,25 +3,16 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { futureMemory, memories, wallMemories, type Memory } from '../../data/memories'
 import { SPOTS } from '../../data/spots'
-import { useAmbienceStore } from '../../store/useAmbienceStore'
+import { moods, useAmbienceStore } from '../../store/useAmbienceStore'
 import { useInteractionStore } from '../../store/useInteractionStore'
 import { flyAndOpen } from '../../systems/surprises'
 import { getMemoryTexture, getUploadedTexture } from '../../textures/memoryTextures'
 import { galaxyMorph } from '../galaxyState'
 import { InteractiveSpot } from '../InteractiveSpot'
 import { ROOM } from '../layout'
-import { getMaterials } from '../materials'
 import { StringLights } from '../StringLights'
-import { WBox } from '../WBox'
-
-type FrameSpec = {
-  z: number
-  y: number
-  w: number
-  h: number
-  frame: 'wood' | 'gold' | 'light'
-  tilt: number
-}
+import { buildGallery, type FrameSpec } from './gallery'
+import { Souvenir } from '../voyages/Souvenir'
 
 const WALL_X = -ROOM.halfX + 0.02
 
@@ -36,10 +27,19 @@ const LAYOUT: FrameSpec[] = [
 
 const FUTURE_LAYOUT: FrameSpec = { z: 0.14, y: 1.22, w: 0.44, h: 0.32, frame: 'light', tilt: 0.01 }
 
+const STRING: [number, number, number][] = [
+  [WALL_X + 0.044, 2.62, -1.77],
+  [WALL_X + 0.055, 2.5, -0.9],
+  [WALL_X + 0.061, 2.46, 0.0],
+  [WALL_X + 0.055, 2.52, 0.95],
+  [WALL_X + 0.044, 2.62, 1.77],
+]
+
 function WashLight() {
   const light = useRef<THREE.PointLight>(null)
-  useFrame(() => {
-    if (light.current) light.current.intensity = 1.5 * (1 - 0.8 * galaxyMorph.value)
+  useFrame((_, dt) => {
+    const value = 1.5 * moods[useAmbienceStore.getState().mood].light * (1 - 0.8 * galaxyMorph.value)
+    if (light.current) light.current.intensity = THREE.MathUtils.damp(light.current.intensity, value, 5, dt)
   })
   return <pointLight ref={light} position={[WALL_X + 0.95, 2.75, 0.1]} color="#ffc98c" intensity={1.5} distance={5.5} decay={2} />
 }
@@ -47,30 +47,32 @@ function WashLight() {
 function Frame({
   spec,
   texture,
-  material,
+  seaside,
   onPick,
 }: {
   spec: FrameSpec
   texture: THREE.Texture
-  material: THREE.Material
+  seaside?: boolean
   onPick?: () => void
 }) {
   return (
     <group position={[WALL_X, spec.y, spec.z]} rotation={[0, Math.PI / 2, 0]}>
       <group
         rotation={[0, 0, spec.tilt]}
-        onClick={(e) => {
-          if (!onPick) return
-          e.stopPropagation()
-          if (e.delta > 6) return
-          onPick()
-        }}
+        userData={{ onSelect: onPick }}
       >
-        <WBox size={[spec.w + 0.06, spec.h + 0.06, 0.03]} position={[0, 0, 0]} material={material} cast />
-        <mesh position={[0, 0, 0.017]}>
-          <planeGeometry args={[spec.w, spec.h]} />
-          <meshStandardMaterial map={texture} roughness={0.65} />
+        <mesh position-z={0.03}>
+          <planeGeometry args={[spec.w * 0.903, spec.h * 0.903]} />
+          <meshStandardMaterial map={texture} roughness={0.79} emissive="#fff5df" emissiveMap={texture} emissiveIntensity={0.13} />
         </mesh>
+        {/* 每只相框保留独立命中区域，合批后的装饰不参与手势或鼠标拾取。 */}
+        <mesh position-z={0.042}>
+          <planeGeometry args={[spec.w+0.048, spec.h+0.048]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+        </mesh>
+        {seaside && <group position={[spec.w*.4,-spec.h*.43,.065]} scale={.066} rotation-z={-.38}>
+          <Souvenir kind="tide" />
+        </group>}
       </group>
     </group>
   )
@@ -78,7 +80,7 @@ function Frame({
 
 /** 左侧回忆照片墙：错落的原木/香槟金相框、暖光串灯与洗墙灯；留白相框支持挂上本地照片 */
 export function PhotoWall() {
-  const m = getMaterials()
+  const gallery = useMemo(() => buildGallery([...LAYOUT, FUTURE_LAYOUT]), [])
   const discover = useInteractionStore((s) => s.discover)
   const futurePhoto = useAmbienceStore((s) => s.futurePhoto)
 
@@ -99,9 +101,6 @@ export function PhotoWall() {
     [futurePhoto],
   )
 
-  const frameMaterial = (kind: FrameSpec['frame']) =>
-    kind === 'gold' ? m.gold : kind === 'light' ? m.woodLight : m.wood
-
   const openMemory = (memory: Memory) => {
     discover(SPOTS.photoWall.id)
     flyAndOpen(SPOTS.photoWall, { type: 'photo', index: memories.indexOf(memory) })
@@ -109,10 +108,15 @@ export function PhotoWall() {
 
   return (
     <group>
+      <group position-x={WALL_X} rotation-y={Math.PI / 2}>
+        {gallery.map(({ geometry, material }) => (
+          <mesh key={material.uuid} geometry={geometry} material={material} receiveShadow={!material.transparent} />
+        ))}
+      </group>
       {/* 记忆相框 */}
       <InteractiveSpot spot={SPOTS.photoWall} onTrigger={() => openMemory(wallMemories[0])}>
         {wallFrames.map(({ memory, spec, texture }) => (
-          <Frame key={memory.id} spec={spec} texture={texture} material={frameMaterial(spec.frame)} onPick={() => openMemory(memory)} />
+          <Frame key={memory.id} spec={spec} texture={texture} seaside={memory.id === 'seaside'} onPick={() => openMemory(memory)} />
         ))}
       </InteractiveSpot>
 
@@ -121,20 +125,11 @@ export function PhotoWall() {
         spot={SPOTS.futureFrame}
         onTrigger={() => flyAndOpen(SPOTS.futureFrame, { type: 'photo', index: memories.length })}
       >
-        <Frame spec={FUTURE_LAYOUT} texture={futureTexture} material={frameMaterial(FUTURE_LAYOUT.frame)} />
+        <Frame spec={FUTURE_LAYOUT} texture={futureTexture} />
       </InteractiveSpot>
 
       {/* 麻绳串灯 */}
-      <StringLights
-        points={[
-          [WALL_X + 0.02, 2.62, -1.75],
-          [WALL_X + 0.03, 2.5, -0.9],
-          [WALL_X + 0.03, 2.46, 0.0],
-          [WALL_X + 0.03, 2.52, 0.95],
-          [WALL_X + 0.02, 2.64, 1.85],
-        ]}
-        count={30}
-      />
+      <StringLights points={STRING} count={30} bulbSize={0.014} />
 
       {/* 洗墙暖光 */}
       <WashLight />

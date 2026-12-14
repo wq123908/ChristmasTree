@@ -7,10 +7,24 @@ import type * as THREE from 'three'
  */
 export const interactiveObjects = new Set<THREE.Object3D>()
 
-export type PickResult = { spotId?: string; action?: string } | null
+export type PickResult = { spotId?: string; action?: string; part?: THREE.Object3D } | null
 
-export const gestureBridge: { pick: ((ndcX: number, ndcY: number) => PickResult) | null } = {
-  pick: null,
+/** 多个相框或礼物共用一个探索点，实际确认时保留射线命中的具体物件。 */
+export function targetOf(object: THREE.Object3D): PickResult {
+  let part: THREE.Object3D | undefined
+  for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+    if (node.userData.onSelect && !part) part = node
+    if (node.userData.spotId) return { spotId: node.userData.spotId, part }
+    if (node.userData.gestureAction) return { action: node.userData.gestureAction }
+  }
+  return null
+}
+
+export const gestureBridge = {
+  pick: null as ((ndcX: number, ndcY: number) => PickResult) | null,
+  focus: null as PickResult,
+  hover: null as PickResult,
+  pointProgress: 0,
 }
 
 // 开发模式下暴露，便于在控制台或自动化测试里检查拾取结果

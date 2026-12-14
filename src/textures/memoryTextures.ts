@@ -64,6 +64,15 @@ function createCardDataUrl() {
 
 const uploadCache = new Map<string, THREE.Texture>()
 
+export function releaseUploadedTexture(url: string) {
+  for (const [key, texture] of uploadCache) {
+    if (key.startsWith(url + '@')) {
+      uploadCache.delete(key)
+      texture.dispose()
+    }
+  }
+}
+
 /** 把用户本地上传的图片转成贴图（data URL / object URL 均可），按相框比例裁切铺满 */
 export function getUploadedTexture(url: string, frameAspect = 1.375): THREE.Texture {
   const key = `${url}@${frameAspect}`

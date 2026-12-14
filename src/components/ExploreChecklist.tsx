@@ -155,11 +155,14 @@ export function ExploreChecklist() {
               </div>
               <ul className="space-y-1">
                 {collected.map((id) => {
-                  const coupon = coupleConfig.coupons.find((c) => c.id === id)
+                  const coupon = [...coupleConfig.coupons, ...coupleConfig.giftCoupons].find((c) => c.id === id)
                   if (!coupon) return null
                   return (
                     <li key={id} className="px-2.5 text-xs tracking-[0.14em] text-[#f4efe6]/80">
-                      {coupon.title}
+                      <button type="button" className="cursor-pointer py-1 hover:text-[#e8d5b7]" onClick={() => {
+                        useInteractionStore.getState().openModal({type: 'coupon', couponId: id})
+                        setOpen(false)
+                      }}>{coupon.title}</button>
                     </li>
                   )
                 })}

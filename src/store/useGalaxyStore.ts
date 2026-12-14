@@ -8,6 +8,8 @@ type GalaxyState = {
   openedMemories: string[]
   /** 星座之心是否已点亮 */
   heartLit: boolean
+  /** 镜头正在转向鹊桥，星座和流星雨还没开始 */
+  finalePending: boolean
   /** 星座之心点亮时的流星雨是否正在进行 */
   finaleActive: boolean
   /** 浪漫彩蛋（金色流星雨）是否正在进行 */
@@ -19,6 +21,7 @@ type GalaxyState = {
   openMemoryStar: (id: string) => void
   lightWhisper: (id: string) => void
   triggerFinale: () => void
+  startFinale: () => void
   endFinale: () => void
   triggerShower: () => void
   endShower: () => void
@@ -29,6 +32,7 @@ export const useGalaxyStore = create<GalaxyState>((set, get) => ({
   litWhispers: [],
   openedMemories: [],
   heartLit: false,
+  finalePending: false,
   finaleActive: false,
   showerActive: false,
   finaleNonce: 0,
@@ -43,9 +47,14 @@ export const useGalaxyStore = create<GalaxyState>((set, get) => ({
     // 四颗密语星全部点亮时，自动触发星座之心
     if (next.length === WHISPER_STARS.length) get().triggerFinale()
   },
-  triggerFinale: () =>
-    set((s) => ({ heartLit: true, finaleActive: true, finaleNonce: s.finaleNonce + 1 })),
-  endFinale: () => set({ finaleActive: false }),
+  triggerFinale: () => {
+    if (!get().finaleActive && !get().finalePending) set({ finalePending: true })
+  },
+  startFinale: () => {
+    if (!get().finalePending) return
+    set((s) => ({ heartLit: true, finalePending: false, finaleActive: true, finaleNonce: s.finaleNonce + 1 }))
+  },
+  endFinale: () => set({ finalePending: false, finaleActive: false }),
   triggerShower: () => set((s) => ({ showerActive: true, showerNonce: s.showerNonce + 1 })),
   endShower: () => set({ showerActive: false }),
 }))

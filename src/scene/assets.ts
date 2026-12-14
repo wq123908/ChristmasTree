@@ -1,10 +1,8 @@
 import * as THREE from 'three'
 import {
-  createBrickTextures,
   createKnitTextures,
   createPaperTextures,
   createPineTextures,
-  createRoundRugTextures,
   createWallPaintTextures,
   createWoodFloorTextures,
   createWoodTextures,
@@ -25,9 +23,7 @@ function build() {
     woodFine: createWoodTextures([2, 2], 9),
     knit: createKnitTextures([3, 3]),
     knitFine: createKnitTextures([10, 10]),
-    brick: createBrickTextures([1, 1]),
     pine: createPineTextures([1, 1]),
-    roundRug: createRoundRugTextures(),
     paper: createPaperTextures([1, 1]),
   }
 }
